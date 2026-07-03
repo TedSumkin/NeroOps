@@ -5,6 +5,8 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
+from backend.neroops.schemas import HealthPeriodMetrics
+from backend.neroops.services.health_analytics import build_health_period_metrics
 from neroops.models import Entry, EntryType
 from neroops.services.health_analytics import (
     count_state_statistics,
@@ -162,6 +164,22 @@ def inverse_period_dates_essentials(dates_essentials):
     return from_date, to_date, zone_info
 
 
+@pytest.fixture()
+def hpm_fields():
+    return [
+        "from_date",
+        "to_date",
+        "period_days",
+        "symptom_free_days",
+        "symptom_free_day_share",
+        "symptom_days",
+        "total_symptom_episodes",
+        "symptom_episodes_per_7_days",
+        "symptom_counts",
+        "average_scores",
+    ]
+
+
 def _entry_at(
     entry_type: EntryType,
     occurred_on: date,
@@ -185,7 +203,10 @@ def _entry_at(
     )
 
 
-def _all_entry_type_examples(occurred_on: date, tz: timezone | ZoneInfo) -> list[Entry]:
+def _all_entry_type_examples(
+    occurred_on: date,
+    tz: timezone | ZoneInfo,
+) -> list[Entry]:
     return [
         _entry_at(
             EntryType.symptom,
@@ -928,3 +949,204 @@ def test_count_state_statistics_is_deterministic(dates_essentials):
     output_2 = count_state_statistics(entries, from_date, to_date, tz)
 
     assert output_1 == output_2
+
+
+def test_build_health_period_metrics_populate_hpm_metrics(dates_essentials, hpm_fields):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries = entries + _all_entry_type_examples(to_date, tz)
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+    for field in hpm_fields:
+        assert hasattr(
+            hpm, field
+        ), "HealthPeriodMetrics does not have all possible attributes"
+
+    for field in hpm_fields:
+        assert (
+            getattr(hpm, field) is not None
+        ), f"attribute {field} is not populated in HealthPeriodMetrics instance"
+
+
+def test_build_health_period_metrics_uses_inclusive_period_days_formula(
+    dates_essentials, hpm_fields
+):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries = entries + _all_entry_type_examples(to_date, tz)
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+    assert (
+        hpm.period_days == (to_date - from_date).days + 1
+    ), "build_health_period_metrics does not use inclusive period_days formula"
+
+
+def test_build_health_period_metrics_uses_count_symptom_free_days_formula(
+    dates_essentials,
+):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries = entries + _all_entry_type_examples(to_date, tz)
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+    assert hpm.symptom_free_days == count_symptom_free_days(
+        entries, from_date, to_date, tz
+    )
+
+
+def test_build_health_period_metrics_correctly_calcs_symptom_free_day_share(
+    dates_essentials,
+):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries = entries + _all_entry_type_examples(to_date, tz)
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+    assert hpm.symptom_free_day_share == hpm.symptom_free_days / hpm.period_days
+
+
+def test_build_health_period_metrics_correctly_calcs_symptom_days(dates_essentials):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries = entries + _all_entry_type_examples(to_date, tz)
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+    assert hpm.symptom_days == hpm.period_days - hpm.symptom_free_days
+
+
+def test_build_health_period_metrics_aggregates_absolute_symptom_episode_counts(
+    dates_essentials,
+):
+
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries[0].payload["count"] = 2
+    new_entries = _all_entry_type_examples(to_date, tz)
+    new_entries[0].payload["count"] = 1
+    entries = entries + new_entries
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+    assert hpm.symptom_counts == {"skin": 3}
+
+
+def test_build_health_period_metrics_sums_symptom_counts_to_total_symptom_episodes(
+    dates_essentials,
+):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries[0].payload["count"] = 2
+    new_entries = _all_entry_type_examples(to_date, tz)
+    new_entries[0].payload["category"] = "red ear"
+    new_entries[0].payload["count"] = 1
+    entries = entries + new_entries
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+    assert hpm.total_symptom_episodes == 3
+
+
+def test_build_health_period_metrics_correctly_counts_symptom_episodes_per_7_days(
+    dates_essentials,
+):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries[0].payload["count"] = 2
+    new_entries = _all_entry_type_examples(to_date, tz)
+    new_entries[0].payload["count"] = 1
+    entries = entries + new_entries
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+
+    assert (
+        hpm.symptom_episodes_per_7_days
+        == hpm.total_symptom_episodes / hpm.period_days * 7
+    )
+
+
+def test_build_health_period_metrics_average_scores_has_all_keys(dates_essentials):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries[0].payload["count"] = 2
+    new_entries = _all_entry_type_examples(to_date, tz)
+    new_entries[0].payload["count"] = 1
+    entries = entries + new_entries
+    observed_values = [
+        "appetite",
+        "energy",
+        "mood",
+        "sleep",
+        "pain",
+        "quality",
+        "engagement",
+    ]
+    # expected result for empty entry list
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+    # TODO: make assert
+    for key in observed_values:
+        assert key in hpm.average_scores, f"{key} not in average_scores"
+
+
+def test_build_health_period_metrics_ignores_non_numeric_values_in_averages(
+    dates_essentials,
+):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date, tz)
+    entries[0].payload["count"] = 2
+    new_entries = _all_entry_type_examples(to_date, tz)
+    new_entries[0].payload["count"] = True
+
+    entries = entries + new_entries
+
+    entries_2 = entries + [
+        _entry_at(
+            EntryType.symptom,
+            from_date + timedelta(days=1),
+            tz,
+            payload={"category": entries[0].payload["category"]},
+        )
+    ]
+    # expected result for empty entry list
+
+    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
+    hpm_2 = build_health_period_metrics(entries_2, from_date, to_date, tz)
+
+    assert hpm.average_scores == hpm_2.average_scores
+
+
+def test_build_health_period_metrics_ingnores_entries_outside_specified_period(
+    dates_essentials,
+):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(to_date + timedelta(days=1), tz)
+    period_days = (to_date - from_date).days + 1
+    observed_values = [
+        "appetite",
+        "energy",
+        "mood",
+        "sleep",
+        "pain",
+        "quality",
+        "engagement",
+    ]
+    # expected result for empty entry list
+    none_scores = {key: None for key in observed_values}
+    expected_hpm = HealthPeriodMetrics(
+        from_date=from_date,
+        to_date=to_date,
+        period_days=period_days,
+        symptom_free_days=period_days,
+        symptom_free_day_share=1,
+        symptom_days=0,
+        total_symptom_episodes=0,
+        symptom_episodes_per_7_days=0,
+        symptom_counts={},
+        average_scores=none_scores,
+    )
+    output = build_health_period_metrics(entries, from_date, to_date, tz)
+
+    assert output == expected_hpm
+
+
+def test_build_health_period_metrics_is_tz_aware(dates_essentials):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date - timedelta(days=1), tz)

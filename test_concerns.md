@@ -144,21 +144,21 @@ The function exists, but there are no tests for it.
 
 Needed tests:
 
-- all `HealthPeriodMetrics` fields are populated;
-- `period_days` uses the inclusive formula;
-- `symptom_free_days` follows the symptom-free-days function;
-- `symptom_free_day_share = symptom_free_days / period_days`;
-- `symptom_days = period_days - symptom_free_days`;
-- `symptom_counts` contains absolute episode counts;
-- `total_symptom_episodes = sum(symptom_counts.values())`;
-- `symptom_episodes_per_7_days = total_symptom_episodes / period_days * 7`;
-- `average_scores` includes the expected score keys;
-- bool and non-numeric values are ignored in averages;
-- entries outside the period are ignored;
-- timezone boundary near midnight;
-- invalid date range raises `ValueError`;
-- naive datetime raises `ValueError`;
-- output validates as `HealthPeriodMetrics`.
+- [x] all `HealthPeriodMetrics` fields are populated;
+- [x] `period_days` uses the inclusive formula;
+- [x] `symptom_free_days` follows the symptom-free-days function;
+- [x] `symptom_free_day_share = symptom_free_days / period_days`;
+- [x] `symptom_days = period_days - symptom_free_days`;
+- [x] `symptom_counts` contains absolute episode counts;
+- [x] `total_symptom_episodes = sum(symptom_counts.values())`;
+- [x] `symptom_episodes_per_7_days = total_symptom_episodes / period_days * 7`;
+- [x] `average_scores` includes the expected score keys;
+- [x] bool and non-numeric values are ignored in averages;
+- [x] entries outside the period are ignored;
+- [ ] timezone boundary near midnight;
+- [ ] invalid date range raises `ValueError`;
+- [ ] naive datetime raises `ValueError`;
+- [ ] output validates as `HealthPeriodMetrics`.
 
 Important current bug candidate:
 
