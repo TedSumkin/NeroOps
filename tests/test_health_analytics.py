@@ -5,8 +5,6 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
-from backend.neroops.schemas import HealthPeriodMetrics
-from backend.neroops.services.health_analytics import build_health_period_metrics
 from neroops.models import Entry, EntryType
 from neroops.services.health_analytics import (
     count_state_statistics,
@@ -14,6 +12,9 @@ from neroops.services.health_analytics import (
     symptom_count,
     symptom_frequency,
 )
+
+from backend.neroops.schemas import HealthPeriodMetrics
+from backend.neroops.services.health_analytics import build_health_period_metrics
 
 
 def make_entry(
@@ -1149,4 +1150,52 @@ def test_build_health_period_metrics_ingnores_entries_outside_specified_period(
 
 def test_build_health_period_metrics_is_tz_aware(dates_essentials):
     from_date, to_date, tz = dates_essentials
-    entries = _all_entry_type_examples(from_date - timedelta(days=1), tz)
+    entries = _all_entry_type_examples(from_date - timedelta(days=1), UTC)
+    for idx, entry in enumerate(entries):
+        entries[idx].occurred_at = datetime(
+            entry.occurred_at.year,
+            entry.occurred_at.month,
+            entry.occurred_at.day,
+            hour=22,
+            tzinfo=UTC,
+        )
+    pass
+
+
+def test_build_health_period_metrics_handles_invalid_date_range(
+    inverse_period_dates_essentials,
+):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(
+        from_date - timedelta(days=1), tz
+    )  # keep in mind that from_date > to_date in this test
+
+    with pytest.raises(ValueError):
+        build_health_period_metrics(entries, from_date, to_date, tz)
+
+
+def test_build_health_period_metrics_handles_naive_date_range(dates_essentials):
+    from_date, to_date, tz = dates_essentials
+    # create entry with naive datetime
+    entries = [
+        make_entry(
+            EntryType.walk,
+            datetime(from_date.year, from_date.month, from_date.day, 23),
+            payload={
+                "duration_minutes": 30,
+                "distance_km": 1.5,
+                "energy": 5,
+                "quality": 5,
+            },
+        )
+    ]
+    with pytest.raises(ValueError):
+        build_health_period_metrics(entries, from_date, to_date, tz)
+
+
+def test_build_health_period_metrics_returns_HealthPeriodMetrics(dates_essentials):
+    from_date, to_date, tz = dates_essentials
+    entries = _all_entry_type_examples(from_date + timedelta(days=1), tz)
+    output = build_health_period_metrics(entries, from_date, to_date, tz)
+
+    assert isinstance(output, HealthPeriodMetrics)

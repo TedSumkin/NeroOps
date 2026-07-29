@@ -156,9 +156,9 @@ Needed tests:
 - [x] bool and non-numeric values are ignored in averages;
 - [x] entries outside the period are ignored;
 - [ ] timezone boundary near midnight;
-- [ ] invalid date range raises `ValueError`;
-- [ ] naive datetime raises `ValueError`;
-- [ ] output validates as `HealthPeriodMetrics`.
+- [x] invalid date range raises `ValueError`;
+- [x] naive datetime raises `ValueError`;
+- [x] output validates as `HealthPeriodMetrics`.
 
 Important current bug candidate:
 
