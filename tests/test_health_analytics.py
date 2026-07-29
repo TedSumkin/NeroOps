@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta, timezone
+from operator import inv
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -205,8 +206,7 @@ def _entry_at(
 
 
 def _all_entry_type_examples(
-    occurred_on: date,
-    tz: timezone | ZoneInfo,
+    occurred_on: date, tz: timezone | ZoneInfo, hour=0, minute=0
 ) -> list[Entry]:
     return [
         _entry_at(
@@ -1150,22 +1150,44 @@ def test_build_health_period_metrics_ingnores_entries_outside_specified_period(
 
 def test_build_health_period_metrics_is_tz_aware(dates_essentials):
     from_date, to_date, tz = dates_essentials
-    entries = _all_entry_type_examples(from_date - timedelta(days=1), UTC)
-    for idx, entry in enumerate(entries):
-        entries[idx].occurred_at = datetime(
-            entry.occurred_at.year,
-            entry.occurred_at.month,
-            entry.occurred_at.day,
-            hour=22,
-            tzinfo=UTC,
-        )
-    pass
+    entries = _all_entry_type_examples(
+        from_date - timedelta(days=1), UTC, hour=21, minute=30
+    )
+    period_days = (to_date - from_date).days + 1
+    symptom_free_days = (to_date - from_date).days
+    symptom_counts = {"skin": 1}
+
+    total_symptom_episodes = 1
+
+    average_scores = {
+        "appetite": 5.0,
+        "energy": 5.0,
+        "mood": 5.0,
+        "sleep": 5.0,
+        "pain": 1.0,
+        "walk_quality": 5.0,
+        "engagement": 3.0,
+    }
+    expected_output = HealthPeriodMetrics(
+        from_date=from_date,
+        to_date=to_date,
+        period_days=period_days,
+        symptom_free_days=symptom_free_days,
+        symptom_free_day_share=symptom_free_days / period_days,
+        symptom_days=period_days - symptom_free_days,
+        total_symptom_episodes=total_symptom_episodes,
+        symptom_episodes_per_7_days=total_symptom_episodes / 7,
+        symptom_counts=symptom_counts,
+        average_scores=average_scores,
+    )
+    output = build_health_period_metrics(entries, from_date, to_date, tz)
+    assert output == expected_output
 
 
 def test_build_health_period_metrics_handles_invalid_date_range(
     inverse_period_dates_essentials,
 ):
-    from_date, to_date, tz = dates_essentials
+    from_date, to_date, tz = inverse_period_dates_essentials
     entries = _all_entry_type_examples(
         from_date - timedelta(days=1), tz
     )  # keep in mind that from_date > to_date in this test
