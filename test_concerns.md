@@ -155,7 +155,7 @@ Needed tests:
 - [x] `average_scores` includes the expected score keys;
 - [x] bool and non-numeric values are ignored in averages;
 - [x] entries outside the period are ignored;
-- [ ] timezone boundary near midnight;
+- [x] timezone boundary near midnight;
 - [x] invalid date range raises `ValueError`;
 - [x] naive datetime raises `ValueError`;
 - [x] output validates as `HealthPeriodMetrics`.
@@ -178,13 +178,13 @@ The contract describes this function, but implementation and tests are absent.
 
 Needed tests:
 
-- compares two already-built `HealthPeriodMetrics` objects;
-- absolute delta is always `current - previous`;
-- relative delta is `absolute / abs(previous)`;
-- previous value `0` gives `relative is None`;
-- period length differences do not matter because share/rate fields are used;
-- `average_scores` only compares keys present in both periods;
-- no automatic "improved" interpretation is added.
+- [ ] compares two already-built `HealthPeriodMetrics` objects;
+- [ ] absolute delta is always `current - previous`;
+- [ ] relative delta is `absolute / abs(previous)`;
+- [ ] previous value `0` gives `relative is None`;
+- [ ] period length differences do not matter because share/rate fields are used;
+- [ ] `average_scores` only compares keys present in both periods;
+- [ ] no automatic "improved" interpretation is added.
 
 ## `find_food_symptom_associations`
 

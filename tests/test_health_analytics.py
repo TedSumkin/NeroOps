@@ -2,25 +2,21 @@
 
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta, timezone
-from operator import inv
 from zoneinfo import ZoneInfo
 
 import pytest
 from neroops.models import Entry, EntryType
+from neroops.schemas import HealthPeriodMetrics
 from neroops.services.health_analytics import (
+    build_health_period_metrics,
     count_state_statistics,
     count_symptom_free_days,
     symptom_count,
     symptom_frequency,
 )
 
-from backend.neroops.schemas import HealthPeriodMetrics
-from backend.neroops.services.health_analytics import build_health_period_metrics
 
-
-def make_entry(
-    entry_type: EntryType, occurred_at: datetime, payload: dict | None = None
-):
+def make_entry(entry_type: EntryType, occurred_at: datetime, payload: dict | None = None):
     return Entry(
         id=f"{entry_type.value}-{occurred_at.isoformat()}",
         pet_id="pet-id",
@@ -70,9 +66,7 @@ def entrylist_and_datetimes(
         ),
         make_entry(
             EntryType.symptom,
-            datetime(
-                year=year, month=month, day=start_day + 1, hour=12, tzinfo=zone_info
-            ),
+            datetime(year=year, month=month, day=start_day + 1, hour=12, tzinfo=zone_info),
             payload={
                 "category": "gas",
                 "severity": 1,
@@ -83,9 +77,7 @@ def entrylist_and_datetimes(
         ),
         make_entry(
             EntryType.symptom,
-            datetime(
-                year=year, month=month, day=start_day + 2, hour=12, tzinfo=zone_info
-            ),
+            datetime(year=year, month=month, day=start_day + 2, hour=12, tzinfo=zone_info),
             payload={
                 "category": "limping",
                 "severity": 1,
@@ -96,9 +88,7 @@ def entrylist_and_datetimes(
         ),
         make_entry(
             EntryType.symptom,
-            datetime(
-                year=year, month=month, day=start_day + 3, hour=14, tzinfo=zone_info
-            ),
+            datetime(year=year, month=month, day=start_day + 3, hour=14, tzinfo=zone_info),
             payload={
                 "category": "skin",
                 "severity": 1,
@@ -109,9 +99,7 @@ def entrylist_and_datetimes(
         ),
         make_entry(
             EntryType.symptom,
-            datetime(
-                year=year, month=month, day=start_day + 4, hour=14, tzinfo=zone_info
-            ),
+            datetime(year=year, month=month, day=start_day + 4, hour=14, tzinfo=zone_info),
             payload={
                 "category": "reflux",
                 "severity": 1,
@@ -122,9 +110,7 @@ def entrylist_and_datetimes(
         ),
         make_entry(
             EntryType.symptom,
-            datetime(
-                year=year, month=month, day=start_day + 5, hour=14, tzinfo=zone_info
-            ),
+            datetime(year=year, month=month, day=start_day + 5, hour=14, tzinfo=zone_info),
             payload={
                 "category": "ears",
                 "severity": 1,
@@ -208,7 +194,7 @@ def _entry_at(
 def _all_entry_type_examples(
     occurred_on: date, tz: timezone | ZoneInfo, hour=0, minute=0
 ) -> list[Entry]:
-    return [
+    entries = [
         _entry_at(
             EntryType.symptom,
             occurred_on,
@@ -260,6 +246,12 @@ def _all_entry_type_examples(
         ),
         _entry_at(EntryType.note, occurred_on, tz, {"title": "note"}, hour=8),
     ]
+    shift = timedelta(hours=hour, minutes=minute)
+    if shift:
+        for entry in entries:
+            entry.occurred_at += shift
+            entry.id = f"{entry.type.value}-{entry.occurred_at.isoformat()}"
+    return entries
 
 
 def test_count_symptom_free_days_deterministic(entrylist_and_datetimes):
@@ -341,12 +333,8 @@ def test_count_symptom_free_days_ignores_entries_outside_period(dates_essentials
 
 def test_count_symptom_free_days_ignores_payload_count(dates_essentials):
     from_date, to_date, tz = dates_essentials
-    entries_1 = [
-        _entry_at(EntryType.symptom, from_date, tz, {"category": "cough", "count": 1})
-    ]
-    entries_2 = [
-        _entry_at(EntryType.symptom, from_date, tz, {"category": "cough", "count": 2})
-    ]
+    entries_1 = [_entry_at(EntryType.symptom, from_date, tz, {"category": "cough", "count": 1})]
+    entries_2 = [_entry_at(EntryType.symptom, from_date, tz, {"category": "cough", "count": 2})]
     output_1 = count_symptom_free_days(entries_1, from_date, to_date, tz)
     output_2 = count_symptom_free_days(entries_2, from_date, to_date, tz)
 
@@ -355,9 +343,7 @@ def test_count_symptom_free_days_ignores_payload_count(dates_essentials):
 
 def test_count_symptom_free_days_requires_tz_in_entries(dates_essentials):
     from_date, to_date, tz = dates_essentials
-    entry_list = [
-        make_entry(EntryType.symptom, date_to_datetime(from_date, zone_info=None))
-    ]
+    entry_list = [make_entry(EntryType.symptom, date_to_datetime(from_date, zone_info=None))]
     with pytest.raises(ValueError) as exc_info:
         count_symptom_free_days(entry_list, from_date, to_date, tz)
 
@@ -402,9 +388,7 @@ def test_symptom_count_handles_empty_list(empty_entry_list_fixture):
     from_date, to_date, tz, entries = empty_entry_list_fixture
 
     output = symptom_count(entries, from_date, to_date, tz)
-    assert (
-        output == {}
-    ), f"Nonzero frequencies for empty entry list. Symptom frequencies: {output}"
+    assert output == {}, f"Nonzero frequencies for empty entry list. Symptom frequencies: {output}"
 
 
 def test_symptom_count_excludes_entries_outside_dates(entrylist_and_datetimes):
@@ -493,9 +477,7 @@ def test_symptom_count_aggregates_entries(dates_essentials):
 
 def test_symptom_count_uses_default_count_1(dates_essentials):
     from_date, to_date, tz = dates_essentials
-    entries = [
-        _entry_at(EntryType.symptom, from_date, tz, {"category": "vomitting"}, hour=1)
-    ]
+    entries = [_entry_at(EntryType.symptom, from_date, tz, {"category": "vomitting"}, hour=1)]
     expected_result = {"vomitting": 1}
 
     assert expected_result == symptom_count(entries, from_date, to_date, tz)
@@ -644,9 +626,7 @@ def test_symptom_frequency_does_not_round(entrylist_and_datetimes):
 
 def test_symptom_frequency_uses_default_count_1(dates_essentials):
     from_date, to_date, tz = dates_essentials
-    entries = [
-        _entry_at(EntryType.symptom, from_date, tz, {"category": "vomitting"}, hour=1)
-    ]
+    entries = [_entry_at(EntryType.symptom, from_date, tz, {"category": "vomitting"}, hour=1)]
     expected_result = {"vomitting": 1.0}
 
     assert expected_result == symptom_frequency(entries, from_date, to_date, tz)
@@ -673,9 +653,7 @@ def test_symptom_frequency_ignores_entries_outside_range_with_example(
 
 def test_symptom_frequency_ignores_zero_counts(dates_essentials):
     from_date, to_date, tz = dates_essentials
-    entries = [
-        _entry_at(EntryType.symptom, from_date, tz, {"category": "hurt", "count": 0})
-    ]
+    entries = [_entry_at(EntryType.symptom, from_date, tz, {"category": "hurt", "count": 0})]
 
     assert symptom_frequency(entries, from_date, to_date, tz) == {}
 
@@ -721,9 +699,7 @@ def test_symptom_frequency_tz_shift_aware(dates_essentials):
 
 def test_symptom_frequency_uses_count(dates_essentials):
     from_date, to_date, tz = dates_essentials
-    entries = [
-        _entry_at(EntryType.symptom, from_date, tz, {"category": "cough", "count": 5})
-    ]
+    entries = [_entry_at(EntryType.symptom, from_date, tz, {"category": "cough", "count": 5})]
     expected_result = {"cough": 5.0}
 
     assert symptom_frequency(entries, from_date, to_date, tz) == expected_result
@@ -734,10 +710,7 @@ def test_count_state_statistics_handles_empty_entry_lists(
 ):
     from_date, to_date, tz, entries = empty_entry_list_fixture
 
-    assert (
-        count_state_statistics(entries, from_date, to_date, tz)
-        == empty_count_statistics_result
-    )
+    assert count_state_statistics(entries, from_date, to_date, tz) == empty_count_statistics_result
 
 
 def test_count_state_statistics_ignores_unused_entrytypes(
@@ -890,7 +863,7 @@ def test_count_state_statistics_handles_naive_datetimes(empty_entry_list_fixture
         _entry_at(
             EntryType.walk,
             from_date,
-            tz,
+            None,  # imitate naive datetime with abscent timezone info
             payload={"duration_minutes": 30, "distance_km": 1, "energy": 5},
             hour=1,
         )
@@ -925,7 +898,7 @@ def test_count_state_statistics_handles_bool_values(dates_essentials):
             EntryType.walk,
             from_date,
             tz,
-            payload={"duration_minutes": 30, "distance_km": True, "energy": 5},
+            payload={"duration_minutes": 30, "distance_km": 1, "energy": True},
             hour=1,
         )
     ]
@@ -959,14 +932,12 @@ def test_build_health_period_metrics_populate_hpm_metrics(dates_essentials, hpm_
 
     hpm = build_health_period_metrics(entries, from_date, to_date, tz)
     for field in hpm_fields:
-        assert hasattr(
-            hpm, field
-        ), "HealthPeriodMetrics does not have all possible attributes"
+        assert hasattr(hpm, field), "HealthPeriodMetrics does not have all possible attributes"
 
     for field in hpm_fields:
-        assert (
-            getattr(hpm, field) is not None
-        ), f"attribute {field} is not populated in HealthPeriodMetrics instance"
+        assert getattr(hpm, field) is not None, (
+            f"attribute {field} is not populated in HealthPeriodMetrics instance"
+        )
 
 
 def test_build_health_period_metrics_uses_inclusive_period_days_formula(
@@ -977,9 +948,9 @@ def test_build_health_period_metrics_uses_inclusive_period_days_formula(
     entries = entries + _all_entry_type_examples(to_date, tz)
 
     hpm = build_health_period_metrics(entries, from_date, to_date, tz)
-    assert (
-        hpm.period_days == (to_date - from_date).days + 1
-    ), "build_health_period_metrics does not use inclusive period_days formula"
+    assert hpm.period_days == (to_date - from_date).days + 1, (
+        "build_health_period_metrics does not use inclusive period_days formula"
+    )
 
 
 def test_build_health_period_metrics_uses_count_symptom_free_days_formula(
@@ -990,9 +961,7 @@ def test_build_health_period_metrics_uses_count_symptom_free_days_formula(
     entries = entries + _all_entry_type_examples(to_date, tz)
 
     hpm = build_health_period_metrics(entries, from_date, to_date, tz)
-    assert hpm.symptom_free_days == count_symptom_free_days(
-        entries, from_date, to_date, tz
-    )
+    assert hpm.symptom_free_days == count_symptom_free_days(entries, from_date, to_date, tz)
 
 
 def test_build_health_period_metrics_correctly_calcs_symptom_free_day_share(
@@ -1057,10 +1026,7 @@ def test_build_health_period_metrics_correctly_counts_symptom_episodes_per_7_day
 
     hpm = build_health_period_metrics(entries, from_date, to_date, tz)
 
-    assert (
-        hpm.symptom_episodes_per_7_days
-        == hpm.total_symptom_episodes / hpm.period_days * 7
-    )
+    assert hpm.symptom_episodes_per_7_days == hpm.total_symptom_episodes / hpm.period_days * 7
 
 
 def test_build_health_period_metrics_average_scores_has_all_keys(dates_essentials):
@@ -1082,7 +1048,6 @@ def test_build_health_period_metrics_average_scores_has_all_keys(dates_essential
     # expected result for empty entry list
 
     hpm = build_health_period_metrics(entries, from_date, to_date, tz)
-    # TODO: make assert
     for key in observed_values:
         assert key in hpm.average_scores, f"{key} not in average_scores"
 
@@ -1150,9 +1115,7 @@ def test_build_health_period_metrics_ingnores_entries_outside_specified_period(
 
 def test_build_health_period_metrics_is_tz_aware(dates_essentials):
     from_date, to_date, tz = dates_essentials
-    entries = _all_entry_type_examples(
-        from_date - timedelta(days=1), UTC, hour=21, minute=30
-    )
+    entries = _all_entry_type_examples(from_date - timedelta(days=1), UTC, hour=21, minute=30)
     period_days = (to_date - from_date).days + 1
     symptom_free_days = (to_date - from_date).days
     symptom_counts = {"skin": 1}
@@ -1165,7 +1128,7 @@ def test_build_health_period_metrics_is_tz_aware(dates_essentials):
         "mood": 5.0,
         "sleep": 5.0,
         "pain": 1.0,
-        "walk_quality": 5.0,
+        "quality": 5.0,
         "engagement": 3.0,
     }
     expected_output = HealthPeriodMetrics(
@@ -1176,7 +1139,7 @@ def test_build_health_period_metrics_is_tz_aware(dates_essentials):
         symptom_free_day_share=symptom_free_days / period_days,
         symptom_days=period_days - symptom_free_days,
         total_symptom_episodes=total_symptom_episodes,
-        symptom_episodes_per_7_days=total_symptom_episodes / 7,
+        symptom_episodes_per_7_days=total_symptom_episodes / period_days * 7,
         symptom_counts=symptom_counts,
         average_scores=average_scores,
     )

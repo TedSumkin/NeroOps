@@ -1,13 +1,8 @@
-from copy import deepcopy
-from datetime import date, timezone, datetime
-from enum import Enum
+from collections.abc import Sequence
+from datetime import date, timezone
 from zoneinfo import ZoneInfo
-from collections.abc import Iterable, Sequence
-from typing import Literal, Union
-from sqlalchemy.orm import Mapped
 
 import numpy as np
-
 
 from neroops.models import Entry, EntryType
 from neroops.schemas import HealthPeriodMetrics
@@ -76,15 +71,12 @@ def _filter_entries_by_date(
     entries = [
         entry
         for entry in entries
-        if _local_date(entry, local_tz) >= from_date
-        and _local_date(entry, local_tz) <= to_date
+        if _local_date(entry, local_tz) >= from_date and _local_date(entry, local_tz) <= to_date
     ]
     return entries
 
 
-def _filter_entries_by_type(
-    entries: Sequence[Entry], entry_type: EntryType
-) -> Sequence[Entry]:
+def _filter_entries_by_type(entries: Sequence[Entry], entry_type: EntryType) -> Sequence[Entry]:
     return [entry for entry in entries if entry.type == entry_type]
 
 
@@ -119,9 +111,7 @@ def symptom_count(
         empty dict when there are no counted symptom episodes.
     """
     if to_date < from_date:
-        raise ValueError(
-            f"Incorrect daterange: to_date={to_date}, from_date={from_date}"
-        )
+        raise ValueError(f"Incorrect daterange: to_date={to_date}, from_date={from_date}")
     if isinstance(local_tz, str):
         local_tz = ZoneInfo(local_tz)
 
@@ -131,7 +121,6 @@ def symptom_count(
 
     # calculate number of symptom occurrences
     for entry in entries:
-
         category = entry.payload.get("category", "other")
         if category in output:
             output[category] += entry.payload.get("count", 1)
@@ -220,11 +209,7 @@ def count_state_statistics(
     from_date: date,
     to_date: date,
     local_tz: timezone | ZoneInfo | str = "Europe/Moscow",
-) -> (
-    dict[str, dict[str, float | None]]
-    | dict[str, dict[str, None]]
-    | dict[str, dict[str, float]]
-):
+) -> dict[str, dict[str, float | None]] | dict[str, dict[str, None]] | dict[str, dict[str, float]]:
     # check if daterange is correct
     if from_date > to_date:
         raise ValueError(
@@ -239,11 +224,12 @@ def count_state_statistics(
         "quality",
         "engagement",
     ]
+
+    calculated_stats = ["mean", "std", "min", "max"]
+    result = {key: {stat_key: None for stat_key in calculated_stats} for key in observed_values}
     # expected result for empty entry list
-    if ~len(entries):
-        none_stats = {"mean": None, "std": None, "min": None, "max": None}
-        none_result = {key: none_stats.copy() for key in observed_values}
-        return none_result
+    if len(entries) == 0:
+        return result
 
     entrytype_to_key = {
         EntryType.walk: ["energy", "quality"],
@@ -253,15 +239,12 @@ def count_state_statistics(
     }
 
     calculated_stats = ["mean", "std", "min", "max"]
-    result = {
-        key: {stat_key: None for stat_key in calculated_stats}
-        for key in observed_values
-    }
+    result = {key: {stat_key: None for stat_key in calculated_stats} for key in observed_values}
 
     # aggregate
     aggregated_metrics = {key: [] for key in result}
 
-    if isinstance(local_tz, "str"):
+    if isinstance(local_tz, str):
         local_tz = ZoneInfo(local_tz)
 
     # check for naive naive datetimes
@@ -278,12 +261,13 @@ def count_state_statistics(
 
     for entry in entries:
         for key in entrytype_to_key[entry.type]:
-            aggregated_metrics[key].append(entry.payload[key])
+            prior_result = entry.payload.get(key, None)
+            if isinstance(prior_result, bool):
+                raise TypeError(f"Boolean value is given as boolean: {key} == {prior_result}")
+            aggregated_metrics[key].append(prior_result)
 
     for key in aggregated_metrics:
-        aggregated_metrics[key] = [
-            elem for elem in aggregated_metrics[key] if elem is not None
-        ]
+        aggregated_metrics[key] = [elem for elem in aggregated_metrics[key] if elem is not None]
 
     # calculate via numpy
     for key in result:
@@ -309,9 +293,7 @@ def build_health_period_metrics(
     symptom_counts = symptom_count(entries, from_date, to_date, local_tz)
     total_symptom_episodes = sum(val for val in symptom_counts.values())
 
-    average_scores = count_state_statistics(
-        entries, from_date, to_date, local_tz=local_tz
-    )
+    average_scores = count_state_statistics(entries, from_date, to_date, local_tz=local_tz)
     average_scores = {key: val["mean"] for key, val in average_scores.items()}
     hpm = HealthPeriodMetrics(
         from_date=from_date,
@@ -321,7 +303,7 @@ def build_health_period_metrics(
         symptom_free_day_share=symptom_free_days / period_days,
         symptom_days=period_days - symptom_free_days,
         total_symptom_episodes=total_symptom_episodes,
-        symptom_episodes_per_7_days=total_symptom_episodes / 7,
+        symptom_episodes_per_7_days=total_symptom_episodes / period_days * 7,
         symptom_counts=symptom_counts,
         average_scores=average_scores,
     )
