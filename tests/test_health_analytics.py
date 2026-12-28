@@ -338,7 +338,7 @@ def test_count_symptom_free_days_ignores_payload_count(dates_essentials):
     output_1 = count_symptom_free_days(entries_1, from_date, to_date, tz)
     output_2 = count_symptom_free_days(entries_2, from_date, to_date, tz)
 
-    assert output_1 == output_2
+    assert output_1 == output_2 == 6
 
 
 def test_count_symptom_free_days_requires_tz_in_entries(dates_essentials):
@@ -806,37 +806,12 @@ def test_count_state_statistics_handles_multiple_entries_in_one_day(
 def test_count_state_statistics_does_not_round(empty_entry_list_fixture):
     from_date, to_date, tz, entries = empty_entry_list_fixture
     entries = [
-        _entry_at(
-            EntryType.walk,
-            from_date,
-            tz,
-            {
-                "duration_minutes": 30,
-                "distance_km": 1,
-                "energy": 4,
-                "quality": 2,
-            },
-            hour=1,
-        ),
-        _entry_at(
-            EntryType.walk,
-            from_date,
-            tz,
-            {
-                "duration_minutes": 30,
-                "distance_km": 1,
-                "energy": 5,
-                "quality": 5,
-            },
-            hour=3,
-        ),
+        _entry_at(EntryType.walk, from_date, tz, {"energy": value}, hour=hour)
+        for hour, value in enumerate([1, 2, 2])
     ]
-
     output = count_state_statistics(entries, from_date, to_date, tz)
-
-    assert output["energy"]["mean"] == 4.5
-    assert output["quality"]["mean"] == 3.5
-    assert output["quality"]["std"] == 1.5
+    assert output["energy"]["mean"] == pytest.approx(5 / 3)
+    assert output["energy"]["std"] == pytest.approx(2**0.5 / 3)
 
 
 def test_count_state_statistics_tz_shift_aware(empty_entry_list_fixture):
@@ -919,10 +894,12 @@ def test_count_state_statistics_is_deterministic(dates_essentials):
             hour=1,
         )
     ]
+    original_payload = deepcopy(entries[0].payload)
     output_1 = count_state_statistics(entries, from_date, to_date, tz)
     output_2 = count_state_statistics(entries, from_date, to_date, tz)
 
     assert output_1 == output_2
+    assert entries[0].payload == original_payload
 
 
 def test_build_health_period_metrics_populate_hpm_metrics(dates_essentials, hpm_fields):
@@ -1017,7 +994,8 @@ def test_build_health_period_metrics_sums_symptom_counts_to_total_symptom_episod
 def test_build_health_period_metrics_correctly_counts_symptom_episodes_per_7_days(
     dates_essentials,
 ):
-    from_date, to_date, tz = dates_essentials
+    from_date, _, tz = dates_essentials
+    to_date = from_date + timedelta(days=13)
     entries = _all_entry_type_examples(from_date, tz)
     entries[0].payload["count"] = 2
     new_entries = _all_entry_type_examples(to_date, tz)
@@ -1026,57 +1004,48 @@ def test_build_health_period_metrics_correctly_counts_symptom_episodes_per_7_day
 
     hpm = build_health_period_metrics(entries, from_date, to_date, tz)
 
-    assert hpm.symptom_episodes_per_7_days == hpm.total_symptom_episodes / hpm.period_days * 7
+    assert hpm.symptom_episodes_per_7_days == 1.5
 
 
-def test_build_health_period_metrics_average_scores_has_all_keys(dates_essentials):
-    from_date, to_date, tz = dates_essentials
-    entries = _all_entry_type_examples(from_date, tz)
-    entries[0].payload["count"] = 2
-    new_entries = _all_entry_type_examples(to_date, tz)
-    new_entries[0].payload["count"] = 1
-    entries = entries + new_entries
-    observed_values = [
-        "appetite",
-        "energy",
-        "mood",
-        "sleep",
-        "pain",
-        "quality",
-        "engagement",
+@pytest.mark.parametrize(
+    ("observations", "expected"),
+    [
+        ([], {}),
+        ([(EntryType.wellbeing, {"energy": 4})], {"energy": 4}),
+        ([(EntryType.walk, {"energy": 2, "quality": 5})], {"walk_energy": 2, "walk_quality": 5}),
+        (
+            [(EntryType.walk, {"energy": 2, "quality": 5}), (EntryType.wellbeing, {"energy": 4})],
+            {"energy": 4, "walk_energy": 2, "walk_quality": 5},
+        ),
+    ],
+)
+def test_period_scores_by_source(dates_essentials, observations, expected):
+    start, end, tz = dates_essentials
+    entries = [_entry_at(kind, start, tz, payload) for kind, payload in observations]
+    assert build_health_period_metrics(entries, start, end, tz).average_scores == expected
+
+
+def test_period_scores_use_only_numeric_values(dates_essentials):
+    start, end, tz = dates_essentials
+    entries = [
+        _entry_at(EntryType.wellbeing, start, tz, {"energy": value}, hour=hour)
+        for hour, value in enumerate([1.5, True, "5", 2, 1.5])
     ]
-    # expected result for empty entry list
-
-    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
-    for key in observed_values:
-        assert key in hpm.average_scores, f"{key} not in average_scores"
+    assert build_health_period_metrics(entries, start, end, tz).average_scores == {
+        "energy": pytest.approx(5 / 3)
+    }
 
 
-def test_build_health_period_metrics_ignores_non_numeric_values_in_averages(
-    dates_essentials,
-):
-    from_date, to_date, tz = dates_essentials
-    entries = _all_entry_type_examples(from_date, tz)
-    entries[0].payload["count"] = 2
-    new_entries = _all_entry_type_examples(to_date, tz)
-    new_entries[0].payload["count"] = True
+def test_period_metrics_preserve_entries(dates_essentials):
+    start, end, tz = dates_essentials
+    entries = _all_entry_type_examples(end, tz) + _all_entry_type_examples(start, tz)
 
-    entries = entries + new_entries
+    def snapshot():
+        return [(e.id, e.type, e.occurred_at, deepcopy(e.payload)) for e in entries]
 
-    entries_2 = entries + [
-        _entry_at(
-            EntryType.symptom,
-            from_date + timedelta(days=1),
-            tz,
-            payload={"category": entries[0].payload["category"]},
-        )
-    ]
-    # expected result for empty entry list
-
-    hpm = build_health_period_metrics(entries, from_date, to_date, tz)
-    hpm_2 = build_health_period_metrics(entries_2, from_date, to_date, tz)
-
-    assert hpm.average_scores == hpm_2.average_scores
+    before = snapshot()
+    build_health_period_metrics(entries, start, end, tz)
+    assert snapshot() == before
 
 
 def test_build_health_period_metrics_ingnores_entries_outside_specified_period(
@@ -1085,17 +1054,6 @@ def test_build_health_period_metrics_ingnores_entries_outside_specified_period(
     from_date, to_date, tz = dates_essentials
     entries = _all_entry_type_examples(to_date + timedelta(days=1), tz)
     period_days = (to_date - from_date).days + 1
-    observed_values = [
-        "appetite",
-        "energy",
-        "mood",
-        "sleep",
-        "pain",
-        "quality",
-        "engagement",
-    ]
-    # expected result for empty entry list
-    none_scores = {key: None for key in observed_values}
     expected_hpm = HealthPeriodMetrics(
         from_date=from_date,
         to_date=to_date,
@@ -1106,7 +1064,7 @@ def test_build_health_period_metrics_ingnores_entries_outside_specified_period(
         total_symptom_episodes=0,
         symptom_episodes_per_7_days=0,
         symptom_counts={},
-        average_scores=none_scores,
+        average_scores={},
     )
     output = build_health_period_metrics(entries, from_date, to_date, tz)
 
@@ -1123,12 +1081,13 @@ def test_build_health_period_metrics_is_tz_aware(dates_essentials):
     total_symptom_episodes = 1
 
     average_scores = {
-        "appetite": 5.0,
-        "energy": 5.0,
+        "appetite": 4.5,
+        "energy": 4.0,
+        "walk_energy": 5.0,
         "mood": 5.0,
         "sleep": 5.0,
         "pain": 1.0,
-        "quality": 5.0,
+        "walk_quality": 5.0,
         "engagement": 3.0,
     }
     expected_output = HealthPeriodMetrics(

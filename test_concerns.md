@@ -7,11 +7,8 @@ exercises the stated behavior.
 
 ## Current check results
 
-On 2026-12-12, these commands ran in the project virtual environment.
-
-- `python -m pytest tests/test_health_analytics.py -q` passed all 59 tests.
-- `python -m ruff check tests/test_health_analytics.py backend/neroops/services/health_analytics.py`
-  passed.
+- `.venv/bin/pytest -q` passed all 105 Python tests, including the health report API.
+- `.venv/bin/ruff check backend tests` passed.
 
 ## `count_symptom_free_days`
 
@@ -41,7 +38,7 @@ On 2026-12-12, these commands ran in the project virtual environment.
 ## `symptom_frequency`
 
 - [x] the 14-day example checks weekly rates of `2.0` and `0.5` for counts of 4
-  and 1. The test spells the second category `vomitting` in both input and output.
+  and 1.
 - [x] `payload["count"]` affects frequency, instead of counting symptom rows.
 - [x] missing `count` falls back to `1`.
 - [x] missing `category` follows the agreed defensive category.
@@ -55,19 +52,18 @@ On 2026-12-12, these commands ran in the project virtual environment.
 ## `count_state_statistics`
 
 - [x] empty input.
-- [ ] only `EntryType.walk`, `EntryType.feeding`, `EntryType.wellbeing`, and
-  `EntryType.training` are included. The exclusion test omits symptom entries
-  and uses no score fields on the excluded entries.
+- [x] only `EntryType.walk`, `EntryType.feeding`, `EntryType.wellbeing`, and
+  `EntryType.training` are included. The exclusion test checks entries of other types.
 - [x] entries outside the inclusive period are ignored.
 - [x] multiple entries on one day are handled correctly.
-- [ ] statistics are not rounded. The current assertions use values ending in
-  `.5`, which also pass with rounding to one decimal place.
+- [x] statistics are not rounded. The mean assertion checks the repeating decimal
+  `5 / 3`.
 - [x] timezone boundary near midnight.
 - [x] naive datetime raises `ValueError`.
 - [x] invalid date range raises `ValueError`.
 - [x] bool scores raise `TypeError`.
 - [x] repeated calls return equal results.
-- [ ] inputs remain unchanged. The repeat-call test compares only the outputs.
+- [x] inputs remain unchanged. The repeat-call test checks the payload snapshot.
 
 ## `build_health_period_metrics`
 
@@ -78,15 +74,11 @@ On 2026-12-12, these commands ran in the project virtual environment.
 - [x] `symptom_days = period_days - symptom_free_days`.
 - [x] `symptom_counts` contains absolute episode counts.
 - [x] `total_symptom_episodes = sum(symptom_counts.values())`.
-- [ ] `symptom_episodes_per_7_days = total_symptom_episodes / period_days * 7`
-  for periods of different lengths. The formula is implemented and the test uses
-  a seven-day period, where the normalized rate equals the raw count.
-- [ ] `average_scores` uses the contract keys and omits scores with no values.
-  The contract specifies `walk_quality`. The tests expect `quality` and retain
-  keys with `None` when there are no values.
-- [ ] bool and non-numeric scores are ignored in averages. The existing test
-  varies symptom `count`. A bool or string in a score field currently raises
-  `TypeError`.
+- [x] `symptom_episodes_per_7_days = total_symptom_episodes / period_days * 7`
+  for a 14-day period.
+- [x] `average_scores` uses the contract keys, separates walk energy from
+  wellbeing energy, and omits scores with no values.
+- [x] bool and non-numeric scores are ignored in averages.
 - [x] entries outside the period are ignored.
 - [x] timezone boundary near midnight.
 - [x] invalid date range raises `ValueError`.
@@ -95,34 +87,62 @@ On 2026-12-12, these commands ran in the project virtual environment.
 
 ## `compare_health_periods`
 
-The contract describes this function, but implementation and tests are absent.
+The tests in `tests/test_compare_health_periods.py` cover the behavior below.
 
-Needed tests:
-
-- [ ] compares two already-built `HealthPeriodMetrics` objects.
-- [ ] absolute delta is always `current - previous`.
-- [ ] relative delta is `absolute / abs(previous)`.
-- [ ] previous value `0` gives `relative is None`.
-- [ ] period length differences do not matter because share/rate fields are used.
-- [ ] `average_scores` only compares keys present in both periods.
-- [ ] no automatic "improved" interpretation is added.
+- [x] accepts two already-built `HealthPeriodMetrics` objects and returns a
+  `PeriodComparison` with the corresponding `current` and `previous` metrics.
+- [x] absolute delta is always `current - previous`.
+- [x] relative delta is `absolute / abs(previous)`.
+- [x] previous value `0` gives `relative is None`.
+- [x] deltas retain fractional precision and the input metrics remain unchanged.
+- [x] for periods of different lengths, compares `symptom_free_day_share` and
+  `symptom_episodes_per_7_days` using the values in the supplied metrics.
+- [x] `average_scores` contains a delta for every key present in both periods
+  and omits keys present in only one period. `energy` and `walk_energy` are
+  compared separately by key.
+- [x] `MetricDelta` has no `improved` field.
 
 ## `find_food_symptom_associations`
 
-The contract describes this function, but implementation and tests are absent.
+The tests in `tests/test_find_food_symptom_associations.py` cover the behavior below.
 
-Needed tests:
-
-- [ ] empty list returns `[]`.
-- [ ] invalid `window_hours` raises `ValueError`.
-- [ ] invalid `min_feedings` raises `ValueError`.
-- [ ] naive datetime raises `ValueError`.
-- [ ] each symptom is assigned to at most one feeding, the nearest previous one.
-- [ ] symptom outside the window is ignored.
-- [ ] symptom with the same timestamp as feeding is ignored.
-- [ ] food names are normalized with `strip().casefold()`.
-- [ ] `payload["count"]` is summed in `symptom_counts`.
-- [ ] latency is counted once per symptom row, regardless of `count`.
-- [ ] foods below `min_feedings` are excluded.
-- [ ] results are sorted by `association_rate desc`, `feeding_count desc`,
+- [x] empty list returns `[]`.
+- [x] `window_hours <= 0` or `window_hours > 168` raises `ValueError`.
+- [x] `min_feedings < 1` raises `ValueError`.
+- [x] naive datetime raises `ValueError`.
+- [x] matching is independent of input order and preserves the input entries.
+  For feedings with the same timestamp, the largest `id` wins.
+- [x] each symptom is assigned to at most one feeding, the nearest previous one.
+- [x] a symptom exactly `window_hours` after a feeding is within the window.
+  A symptom with a greater delay is outside it.
+- [x] a symptom at the same timestamp as a feeding is never assigned to that
+  feeding, since the delay must be strictly positive.
+- [x] food names that differ only in surrounding whitespace or case are grouped
+  under the same `str(payload["food"]).strip().casefold()` key.
+- [x] `payload["count"]` is summed in `symptom_counts`. A symptom with missing
+  count and category contributes one episode to `other`.
+- [x] `median_latency_hours` uses one delay per assigned symptom record,
+  regardless of its episode count. With an even number of delays, it takes
+  the mean of the two middle values.
+- [x] multiple assigned symptoms for one feeding contribute one to
+  `feedings_followed_by_symptom`.
+- [x] foods with `feeding_count < min_feedings` are excluded. Foods at the
+  threshold are included.
+- [x] `association_rate = feedings_followed_by_symptom / feeding_count`.
+- [x] results are sorted by `association_rate desc`, `feeding_count desc`,
   `food asc`.
+
+## Health report API
+
+- [x] `GET /api/v1/reports/health` returns the selected dates and the immediately
+  preceding period of equal length, using the configured local timezone.
+- [x] food associations only use feedings and symptoms within the selected dates.
+- [x] an empty single-day period returns valid metrics and no food associations.
+- [x] an inverted date range returns HTTP 400.
+
+## PWA reports
+
+- [x] changing the report dates requests updated health analytics.
+- [x] the report renders symptom metrics, separate walk scores, score changes
+  and food associations from the API response.
+- [x] the basic report remains available offline.

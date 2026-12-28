@@ -1,5 +1,5 @@
 import { cacheEntries, completeQueueItem, getQueue, setMeta, updateQueue } from "./db";
-import type { Bootstrap, Entry, Pet, QueueItem, Summary } from "./types";
+import type { Bootstrap, Entry, HealthReport, Pet, QueueItem, Summary } from "./types";
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
@@ -80,8 +80,12 @@ export function updatePet(pet: Omit<Pet, "id">): Promise<Pet> {
   });
 }
 
-export function fetchSummary(from: string, to: string): Promise<Summary> {
-  return request<Summary>(`/reports/summary?from=${from}&to=${to}`);
+export function fetchSummary(from: string, to: string, signal?: AbortSignal): Promise<Summary> {
+  return request<Summary>(`/reports/summary?${new URLSearchParams({ from, to })}`, { signal });
+}
+
+export function fetchHealthReport(from: string, to: string, signal?: AbortSignal): Promise<HealthReport> {
+  return request<HealthReport>(`/reports/health?${new URLSearchParams({ from, to })}`, { signal });
 }
 
 export async function uploadAttachment(

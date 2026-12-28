@@ -1,11 +1,19 @@
+from bisect import bisect_left
+from collections import Counter, defaultdict
 from collections.abc import Sequence
-from datetime import date, timezone
+from datetime import UTC, date, datetime, timezone
+from statistics import fmean, median
 from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from neroops.models import Entry, EntryType
-from neroops.schemas import HealthPeriodMetrics
+from neroops.schemas import (
+    FoodSymptomAssociation,
+    HealthPeriodMetrics,
+    MetricDelta,
+    PeriodComparison,
+)
 
 
 def _period_days(from_date: date, to_date: date) -> int:
@@ -90,14 +98,13 @@ def symptom_count(
     entries: Sequence[Entry],
     from_date: date,
     to_date: date,
-    local_tz: timezone | ZoneInfo | str,
+    local_tz: timezone | ZoneInfo | str = "Europe/Moscow",
 ) -> dict[str, int]:
     """Calculate symptom episode number by category for an inclusive period.
 
     Only entries with ``EntryType.symptom`` are included. For each symptom, the
     function sums ``payload["count"]`` by category, using ``1`` when the count is
-    missing, then converts each category total to episodes per seven calendar
-    days. Categories whose total count is zero are omitted from the result.
+    missing. Categories whose total count is zero are omitted from the result.
 
     Args:
         entries: Entries to inspect. Non-symptom entries are ignored.
@@ -107,8 +114,8 @@ def symptom_count(
             converted to ``ZoneInfo``.
 
     Returns:
-        Mapping from symptom category to frequency per seven days. Returns an
-        empty dict when there are no counted symptom episodes.
+        Mapping from symptom category to episode count. Returns an empty dict
+        when there are no counted symptom episodes.
     """
     if to_date < from_date:
         raise ValueError(f"Incorrect daterange: to_date={to_date}, from_date={from_date}")
@@ -134,23 +141,22 @@ def count_symptom_free_days(
     entry_list: Sequence[Entry],
     from_date: date,
     to_date: date,
-    local_tz: timezone | ZoneInfo | str,
-):
-    """Count local calendar days without any passed symptom entries.
+    local_tz: timezone | ZoneInfo | str = "Europe/Moscow",
+) -> int:
+    """Count local calendar days without any symptom entries.
 
     The period is inclusive. Multiple entries on the same local date reduce the
-    result by one day only. The function assumes that ``entry_list`` already
-    contains symptom entries; it does not filter by ``EntryType.symptom``.
+    result by one day only. Only ``EntryType.symptom`` affects the count.
 
     Args:
-        entry_list: Entries to treat as symptoms for the calculation.
+        entry_list: Diary entries to inspect.
         from_date: Inclusive start date of the local calendar period.
         to_date: Inclusive end date of the local calendar period.
         local_tz: Timezone used to convert ``occurred_at`` before taking the
             calendar date.
 
     Returns:
-        Number of dates in the inclusive period that have no entries.
+        Number of dates in the inclusive period that have no symptoms.
 
     Raises:
         ValueError: If any entry has a naive ``occurred_at`` datetime.
@@ -178,7 +184,7 @@ def symptom_frequency(
     entries: Sequence[Entry],
     from_date: date,
     to_date: date,
-    local_tz: timezone | ZoneInfo | str,
+    local_tz: timezone | ZoneInfo | str = "Europe/Moscow",
 ) -> dict[str, float]:
     """Calculate symptom episode frequency by category for an inclusive period.
 
@@ -282,6 +288,28 @@ def count_state_statistics(
     return result
 
 
+def _average_scores(entries: Sequence[Entry]) -> dict[str, float]:
+    values: dict[str, list[float]] = {}
+    for entry in entries:
+        fields = {
+            "appetite": "appetite",
+            "mood": "mood",
+            "sleep": "sleep",
+            "pain": "pain",
+            "engagement": "engagement",
+        }
+        if entry.type == EntryType.walk:
+            fields.update(energy="walk_energy", quality="walk_quality")
+        elif entry.type == EntryType.wellbeing:
+            fields["energy"] = "energy"
+
+        for source, metric in fields.items():
+            value = entry.payload.get(source)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                values.setdefault(metric, []).append(value)
+    return {metric: fmean(scores) for metric, scores in values.items()}
+
+
 def build_health_period_metrics(
     entries: Sequence[Entry],
     from_date: date,
@@ -293,8 +321,8 @@ def build_health_period_metrics(
     symptom_counts = symptom_count(entries, from_date, to_date, local_tz)
     total_symptom_episodes = sum(val for val in symptom_counts.values())
 
-    average_scores = count_state_statistics(entries, from_date, to_date, local_tz=local_tz)
-    average_scores = {key: val["mean"] for key, val in average_scores.items()}
+    tz = ZoneInfo(local_tz) if isinstance(local_tz, str) else local_tz
+    average_scores = _average_scores(_filter_entries_by_date(entries, from_date, to_date, tz))
     hpm = HealthPeriodMetrics(
         from_date=from_date,
         to_date=to_date,
@@ -308,3 +336,105 @@ def build_health_period_metrics(
         average_scores=average_scores,
     )
     return hpm
+
+
+def _metric_delta(current: float, previous: float) -> MetricDelta:
+    absolute = current - previous
+    return MetricDelta(
+        current=current,
+        previous=previous,
+        absolute=absolute,
+        relative=absolute / abs(previous) if previous != 0 else None,
+    )
+
+
+def compare_health_periods(
+    current: HealthPeriodMetrics, previous: HealthPeriodMetrics
+) -> PeriodComparison:
+    """Compare normalized symptom metrics and scores recorded in both periods."""
+    return PeriodComparison(
+        current=current.model_copy(deep=True),
+        previous=previous.model_copy(deep=True),
+        symptom_free_day_share=_metric_delta(
+            current.symptom_free_day_share, previous.symptom_free_day_share
+        ),
+        symptom_episodes_per_7_days=_metric_delta(
+            current.symptom_episodes_per_7_days, previous.symptom_episodes_per_7_days
+        ),
+        average_scores={
+            key: _metric_delta(score, previous.average_scores[key])
+            for key, score in current.average_scores.items()
+            if key in previous.average_scores
+        },
+    )
+
+
+def find_food_symptom_associations(
+    entries: Sequence[Entry], window_hours: float = 24.0, min_feedings: int = 3
+) -> list[FoodSymptomAssociation]:
+    """Summarize symptoms observed after the closest strictly earlier feeding.
+
+    The associations measure timing and do not establish causation.
+    """
+    if not 0 < window_hours <= 168:
+        raise ValueError("window_hours must be greater than 0 and at most 168")
+    if min_feedings < 1:
+        raise ValueError("min_feedings must be at least 1")
+
+    timed_entries: list[tuple[datetime, Entry]] = []
+    for entry in _filter_entries_by_multiple_types(entries, {EntryType.feeding, EntryType.symptom}):
+        if entry.occurred_at.utcoffset() is None:
+            raise ValueError("Feeding and symptom timestamps must include a timezone")
+        timed_entries.append((entry.occurred_at.astimezone(UTC), entry))
+    timed_entries.sort(key=lambda item: (item[0], item[1].id))
+
+    feedings = [
+        (occurred_at, str(entry.payload["food"]).strip().casefold())
+        for occurred_at, entry in timed_entries
+        if entry.type == EntryType.feeding
+    ]
+    feeding_times = [occurred_at for occurred_at, _ in feedings]
+    feeding_counts = Counter(food for _, food in feedings)
+    matched_feedings: defaultdict[str, set[int]] = defaultdict(set)
+    symptom_counts: defaultdict[str, Counter[str]] = defaultdict(Counter)
+    latencies: defaultdict[str, list[float]] = defaultdict(list)
+
+    for occurred_at, entry in timed_entries:
+        if entry.type != EntryType.symptom:
+            continue
+        # Exclude simultaneous feedings and take the last ID among earlier ties.
+        feeding_index = bisect_left(feeding_times, occurred_at) - 1
+        if feeding_index < 0:
+            continue
+        feeding_time, food = feedings[feeding_index]
+        latency_hours = (occurred_at - feeding_time).total_seconds() / 3600
+        if latency_hours > window_hours:
+            continue
+        matched_feedings[food].add(feeding_index)
+        category = entry.payload.get("category", "other")
+        symptom_counts[food][category] += entry.payload.get("count", 1)
+        latencies[food].append(latency_hours)
+
+    associations = []
+    for food, feeding_count in feeding_counts.items():
+        if feeding_count < min_feedings:
+            continue
+        followed_count = len(matched_feedings[food])
+        associations.append(
+            FoodSymptomAssociation(
+                food=food,
+                feeding_count=feeding_count,
+                feedings_followed_by_symptom=followed_count,
+                association_rate=followed_count / feeding_count,
+                symptom_counts=dict(symptom_counts[food]),
+                median_latency_hours=median(latencies[food]) if latencies[food] else None,
+            )
+        )
+    return sorted(
+        associations,
+        key=lambda association: (
+            -association.association_rate,
+            -association.feeding_count,
+            association.food,
+        ),
+    )

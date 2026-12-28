@@ -29,7 +29,7 @@ from neroops.models import Entry
 ### Период
 
 - `from_date` и `to_date` включаются в расчёт.
-- День определяется после перевода `occurred_at` в `timezone_name`.
+- День определяется после перевода `occurred_at` в `local_tz`.
 - Если `to_date < from_date`, выбрасывается `ValueError`.
 - Записи за пределами периода игнорируются.
 - Продолжительность периода:
@@ -81,9 +81,20 @@ class HealthPeriodMetrics(BaseModel):
 - `symptom_free_day_share = symptom_free_days / period_days`;
 - `symptom_episodes_per_7_days = total_symptom_episodes / period_days * 7`;
 - `average_scores` использует ключи `appetite`, `energy`, `mood`, `sleep`,
-  `pain`, `walk_quality`, `engagement`;
+  `pain`, `walk_energy`, `walk_quality`, `engagement`;
+- `energy` — средняя общая бодрость по `payload["energy"]` только из записей
+  `EntryType.wellbeing`;
+- `walk_energy` — средняя бодрость на прогулке по `payload["energy"]` только
+  из записей `EntryType.walk`;
+- `walk_quality` — средняя оценка качества прогулок по `payload["quality"]`
+  только из записей `EntryType.walk`;
 - ключ отсутствует, если за период не было ни одного значения;
 - среднее не округляется внутри функции.
+
+Если за период есть запись самочувствия с `energy=4` и прогулка с `energy=2`
+и `quality=5`, в `average_scores` будут `energy=4.0`, `walk_energy=2.0`
+и `walk_quality=5.0`. Если оценки бодрости есть только на прогулках,
+`walk_energy` присутствует, а `energy` отсутствует.
 
 ### MetricDelta
 
@@ -135,10 +146,10 @@ class FoodSymptomAssociation(BaseModel):
 
 ```python
 def count_symptom_free_days(
-    entries: Sequence[Entry],
+    entry_list: Sequence[Entry],
     from_date: date,
     to_date: date,
-    timezone_name: str = "Europe/Moscow",
+    local_tz: timezone | ZoneInfo | str = "Europe/Moscow",
 ) -> int:
     ...
 ```
@@ -166,7 +177,7 @@ def symptom_frequency(
     entries: Sequence[Entry],
     from_date: date,
     to_date: date,
-    timezone_name: timezone | ZoneInfo | str = "Europe/Moscow",
+    local_tz: timezone | ZoneInfo | str = "Europe/Moscow",
 ) -> dict[str, float]:
     ...
 ```
@@ -200,7 +211,7 @@ def build_health_period_metrics(
     entries: Sequence[Entry],
     from_date: date,
     to_date: date,
-    timezone_name: str = "Europe/Moscow",
+    local_tz: timezone | ZoneInfo | str = "Europe/Moscow",
 ) -> HealthPeriodMetrics:
     ...
 ```
@@ -211,8 +222,9 @@ def build_health_period_metrics(
 - `symptom_counts` содержит абсолютное количество эпизодов по категориям;
 - `total_symptom_episodes` равен сумме `symptom_counts.values()`;
 - `symptom_days = period_days - symptom_free_days`;
-- средние оценки собирать из всех payload, где соответствующий ключ содержит
-  `int` или `float`, но не `bool`;
+- средние оценки собирать по правилам `average_scores` выше. Для остальных
+  ключей брать одноимённые поля из всех `payload` за период. В расчёт включать
+  только значения типа `int` или `float`, исключая `bool`;
 - записи вне периода не участвуют;
 - выход всегда валиден как `HealthPeriodMetrics`.
 
@@ -273,6 +285,8 @@ def find_food_symptom_associations(
 1. Отсортировать кормления и симптомы по `occurred_at`, затем по `id`.
 2. Нормализовать название еды через `strip().casefold()`.
 3. Для каждого симптома найти **одно ближайшее предыдущее кормление**.
+   Если несколько кормлений произошли в это время, выбрать последнее
+   при сортировке по возрастанию `id`.
 4. Назначить симптом кормлению, только если:
    `0 < symptom_time - feeding_time <= window_hours`.
 5. Одно кормление считается `followed_by_symptom`, если ему назначена хотя бы
@@ -311,15 +325,15 @@ FoodSymptomAssociation(
 
 ## Правила интеграции
 
-До завершения unit-тестов функции не добавляются в `api.py`.
+FastAPI публикует `GET /api/v1/reports/health?from=YYYY-MM-DD&to=YYYY-MM-DD`.
+Границы включительные и определяются в часовом поясе `NEROOPS_TIMEZONE`.
+SQLAlchemy выбирает записи текущего и непосредственно предшествующего периода
+такой же длины. Сервис получает уже загруженные `Entry`.
 
-После review Codex:
+Поле `comparison` содержит `PeriodComparison`. Поле `food_associations`
+содержит ассоциации по кормлениям и симптомам внутри выбранных дат. По умолчанию
+окно составляет 24 часа и требуется не менее трёх кормлений одним видом еды.
+Результат описывает связь по времени и не доказывает причинность.
 
-1. добавит endpoint для метрик и сравнения;
-2. определит SQLAlchemy-запрос периода;
-3. передаст функции уже загруженный `list[Entry]`;
-4. добавит TypeScript-типы, карточки и графики;
-5. сохранит формулировку «ассоциация», не «причина».
-
-Публичный JSON строится из Pydantic-моделей без ручного формирования словарей в
-endpoint.
+PWA передаёт даты из экрана отчётов и показывает метрики, изменения к предыдущему
+периоду и ассоциации. FastAPI сериализует `HealthReportResponse` через Pydantic.

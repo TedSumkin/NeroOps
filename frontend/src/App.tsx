@@ -4,6 +4,7 @@ import {
   deleteEntry as deleteServerEntry,
   fetchAllEntries,
   fetchBootstrap,
+  fetchHealthReport,
   fetchSummary,
   syncQueue,
   updateEntry,
@@ -18,7 +19,7 @@ import {
   removeCachedEntry,
 } from "./db";
 import { entryDefinitions, entryOrder, type EntryField } from "./entryConfig";
-import type { Entry, EntryType, Pet, QueuedFile, Summary, SyncStatus } from "./types";
+import type { Entry, EntryType, HealthReport, Pet, QueuedFile, Summary, SyncStatus } from "./types";
 import {
   dateInput,
   formatDateTime,
@@ -32,7 +33,9 @@ type Tab = "today" | "history" | "reports" | "settings";
 
 const labels: Record<string, string> = {
   appetite: "Аппетит",
-  energy: "Энергия",
+  energy: "Общая бодрость",
+  walk_energy: "Бодрость на прогулке",
+  walk_quality: "Качество прогулки",
   mood: "Настроение",
   sleep: "Сон",
   pain: "Боль",
@@ -46,6 +49,7 @@ const labels: Record<string, string> = {
   limping: "Хромота",
   skin: "Кожа",
   breathing: "Дыхание",
+  ears: "Уши",
   other: "Другое",
 };
 
@@ -106,9 +110,18 @@ function localSummary(entries: Entry[], from: string, to: string): Summary {
         weight_kg: Number(entry.payload.weight_kg),
       });
     }
-    for (const key of ["appetite", "energy", "mood", "sleep", "pain", "quality", "engagement"]) {
-      const value = entry.payload[key];
-      if (typeof value === "number") (scoreValues[key] ??= []).push(value);
+    const scoreFields: Array<[string, string]> = [
+      ["appetite", "appetite"], ["mood", "mood"], ["sleep", "sleep"],
+      ["pain", "pain"], ["engagement", "engagement"],
+    ];
+    if (entry.type === "walk") {
+      scoreFields.push(["energy", "walk_energy"], ["quality", "walk_quality"]);
+    } else if (entry.type === "wellbeing") {
+      scoreFields.push(["energy", "energy"]);
+    }
+    for (const [field, metric] of scoreFields) {
+      const value = entry.payload[field];
+      if (typeof value === "number") (scoreValues[metric] ??= []).push(value);
     }
   }
   const averages = Object.fromEntries(
@@ -609,26 +622,128 @@ function HistoryView({
   );
 }
 
-function ReportView({ entries }: { entries: Entry[] }) {
+const reportNumber = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+const reportChange = new Intl.NumberFormat("ru-RU", {
+  maximumFractionDigits: 2,
+  signDisplay: "exceptZero",
+});
+
+function HealthMetrics({ comparison }: Pick<HealthReport, "comparison">) {
+  const { current, previous, symptom_free_day_share, symptom_episodes_per_7_days } = comparison;
+  return (
+    <section>
+      <div className="section-heading">
+        <h2>Здоровье</h2>
+      </div>
+      <p className="subtle-status">
+        Предыдущий период {formatDay(`${previous.from_date}T12:00:00`)} — {formatDay(`${previous.to_date}T12:00:00`)}
+      </p>
+      <div className="report-list health-report-list">
+        <div>
+          <span>Дни без записанных симптомов</span>
+          <strong>{current.symptom_free_days} из {current.period_days}</strong>
+          <small>{reportChange.format(symptom_free_day_share.absolute * 100)} п. п. к прошлому периоду</small>
+        </div>
+        <div>
+          <span>Эпизоды симптомов за 7 дней</span>
+          <strong>{reportNumber.format(current.symptom_episodes_per_7_days)}</strong>
+          <small>{reportChange.format(symptom_episodes_per_7_days.absolute)} к прошлому периоду</small>
+        </div>
+      </div>
+      {Object.keys(current.symptom_counts).length > 0 && (
+        <div className="report-list health-symptoms">
+          {Object.entries(current.symptom_counts).map(([key, count]) => (
+            <div key={key}>
+              <span>{labels[key] ?? key}</span>
+              <strong>{count}</strong>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FoodAssociations({ food_associations }: Pick<HealthReport, "food_associations">) {
+  return (
+    <section>
+      <div className="section-heading">
+        <h2>Симптомы после кормления</h2>
+      </div>
+      <p className="subtle-status">
+        Учитываются записи за выбранный период и задержки до 24 часов.
+        Связь по времени не доказывает причинность.
+      </p>
+      {food_associations.length === 0 ? (
+        <EmptyState text="Для расчёта нужно не менее трёх кормлений одним видом еды за период" />
+      ) : (
+        <div className="report-list health-report-list">
+          {food_associations.map((association) => (
+            <div key={association.food}>
+              <strong>{association.food}</strong>
+              <span>{reportNumber.format(association.association_rate * 100)}%</span>
+              <small>
+                {association.feedings_followed_by_symptom} из {association.feeding_count} кормлений с последующими симптомами
+                {association.median_latency_hours !== null && ` · медианная задержка ${reportNumber.format(association.median_latency_hours)} ч`}
+              </small>
+              {Object.keys(association.symptom_counts).length > 0 && (
+                <small>
+                  {Object.entries(association.symptom_counts)
+                    .map(([key, count]) => `${labels[key] ?? key} ${count}`)
+                    .join(" · ")}
+                </small>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) {
   const today = new Date();
   const monthAgo = new Date(today);
   monthAgo.setDate(today.getDate() - 30);
   const [from, setFrom] = useState(dateInput(monthAgo));
   const [to, setTo] = useState(dateInput(today));
-  const [summary, setSummary] = useState<Summary>(() => localSummary(entries, from, to));
-  const [loading, setLoading] = useState(false);
+  const cachedSummary = useMemo(() => localSummary(entries, from, to), [entries, from, to]);
+  const [serverSummary, setServerSummary] = useState<Summary>();
+  const [serverHealth, setServerHealth] = useState<HealthReport>();
+  const [healthError, setHealthError] = useState(false);
+  const validRange = Boolean(from && to && from <= to);
 
   useEffect(() => {
-    setSummary(localSummary(entries, from, to));
-    if (navigator.onLine) {
-      setLoading(true);
-      fetchSummary(from, to)
-        .then(setSummary)
-        .catch(() => undefined)
-        .finally(() => setLoading(false));
-    }
-  }, [entries, from, to]);
+    setServerSummary(undefined);
+    setServerHealth(undefined);
+    setHealthError(false);
+    if (!online || !validRange) return;
 
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetchSummary(from, to, signal)
+      .then((result) => {
+        if (!signal.aborted) setServerSummary(result);
+      })
+      .catch(() => undefined);
+    fetchHealthReport(from, to, signal)
+      .then((result) => {
+        if (!signal.aborted) setServerHealth(result);
+      })
+      .catch(() => {
+        if (!signal.aborted) setHealthError(true);
+      });
+    return () => controller.abort();
+  }, [entries, from, to, online, validRange]);
+
+  const summary = online && serverSummary?.from_date === from && serverSummary.to_date === to
+    ? serverSummary
+    : cachedSummary;
+  const healthReport = online && serverHealth?.comparison.current.from_date === from
+    && serverHealth.comparison.current.to_date === to
+    ? serverHealth
+    : undefined;
+  const scores = healthReport?.comparison.current.average_scores ?? cachedSummary.average_scores;
   const maxDaily = Math.max(1, ...summary.daily_counts.map((item) => item.count));
   return (
     <main>
@@ -646,11 +761,18 @@ function ReportView({ entries }: { entries: Entry[] }) {
           <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
         </label>
       </div>
-      {loading && <p className="subtle-status">Обновляю с сервера…</p>}
+      {!validRange && <p className="subtle-status" role="status">Выберите корректный период</p>}
+      {validRange && !online && <p className="subtle-status" role="status">Показаны сохранённые записи. Аналитика здоровья требует связи с сервером.</p>}
+      {validRange && online && !healthReport && (
+        <p className="subtle-status" role="status">
+          {healthError ? "Не удалось загрузить аналитику здоровья" : "Обновляю с сервера…"}
+        </p>
+      )}
       <section className="report-lead">
         <strong>{summary.total_entries}</strong>
         <span>наблюдений за период</span>
       </section>
+      {healthReport && <HealthMetrics comparison={healthReport.comparison} />}
       <section>
         <div className="section-heading">
           <h2>Активность</h2>
@@ -694,16 +816,20 @@ function ReportView({ entries }: { entries: Entry[] }) {
           <span>из 5</span>
         </div>
         <div className="score-report">
-          {Object.entries(summary.average_scores).map(([key, value]) => (
-            <div key={key}>
-              <span>{labels[key] ?? key}</span>
-              <div>
-                <i style={{ width: `${(value / 5) * 100}%` }} />
+          {Object.entries(scores).map(([key, value]) => {
+            const delta = healthReport?.comparison.average_scores[key];
+            return (
+              <div key={key}>
+                <span>{labels[key] ?? key}</span>
+                <div>
+                  <i style={{ width: `${(value / 5) * 100}%` }} />
+                </div>
+                <strong>{reportNumber.format(value)}</strong>
+                {delta && <small>{reportChange.format(delta.absolute)} к прошлому периоду</small>}
               </div>
-              <strong>{value}</strong>
-            </div>
-          ))}
-          {!Object.keys(summary.average_scores).length && <EmptyState text="Пока нет оценок" />}
+            );
+          })}
+          {!Object.keys(scores).length && <EmptyState text="Пока нет оценок" />}
         </div>
       </section>
       {summary.weight_series.length > 0 && (
@@ -722,6 +848,7 @@ function ReportView({ entries }: { entries: Entry[] }) {
           </div>
         </section>
       )}
+      {healthReport && <FoodAssociations food_associations={healthReport.food_associations} />}
     </main>
   );
 }
@@ -947,7 +1074,7 @@ export default function App() {
           }}
         />
       )}
-      {tab === "reports" && <ReportView entries={entries} />}
+      {tab === "reports" && <ReportView entries={entries} online={online} />}
       {tab === "settings" && <SettingsView pet={pet} onPetUpdated={setPet} />}
       <button className="floating-add" onClick={() => setFormType("note")} type="button" aria-label="Добавить">
         +

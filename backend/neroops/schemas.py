@@ -233,4 +233,33 @@ class HealthPeriodMetrics(BaseModel):
     total_symptom_episodes: int = Field(ge=0)
     symptom_episodes_per_7_days: float = Field(ge=0)
     symptom_counts: dict[str, int]
-    average_scores: dict[str, float] | dict[str, float | None] | dict[str, None]
+    average_scores: dict[str, float]
+
+
+class MetricDelta(BaseModel):
+    current: float
+    previous: float
+    absolute: float
+    relative: float | None
+
+
+class PeriodComparison(BaseModel):
+    current: HealthPeriodMetrics
+    previous: HealthPeriodMetrics
+    symptom_free_day_share: MetricDelta
+    symptom_episodes_per_7_days: MetricDelta
+    average_scores: dict[str, MetricDelta]
+
+
+class FoodSymptomAssociation(BaseModel):
+    food: str
+    feeding_count: int = Field(ge=1)
+    feedings_followed_by_symptom: int = Field(ge=0)
+    association_rate: float = Field(ge=0, le=1)
+    symptom_counts: dict[str, int]
+    median_latency_hours: float | None = Field(default=None, ge=0)
+
+
+class HealthReportResponse(BaseModel):
+    comparison: PeriodComparison
+    food_associations: list[FoodSymptomAssociation]

@@ -9,28 +9,28 @@
 
 ```python
 def count_symptom_free_days(
-    entries: Sequence[Entry],
+    entry_list: Sequence[Entry],
     from_date: date,
     to_date: date,
-    timezone_name: str = "Europe/Moscow",
+    local_tz: timezone | ZoneInfo | str = "Europe/Moscow",
 ) -> int:
     ...
 ```
 
 
-В файле уже присутствует функция
+Недельная частота
 
 ```python
 def symptom_frequency(
     entries: Sequence[Entry],
     from_date: date,
     to_date: date,
-    timezone_name: timezone | ZoneInfo | str = "Europe/Moscow",
+    local_tz: timezone | ZoneInfo | str = "Europe/Moscow",
 ) -> dict[str, float]:
     ...
 ```
 
-необходимо реализовать следующее:
+Частота использует подсчёт эпизодов и нормализацию на семь дней:
 ```python
 def symptom_count(
   entries: Sequence[Entry], 
@@ -39,18 +39,15 @@ def symptom_count(
   local_tz: timezone | ZoneInfo | str = "Europe/Moscow") -> dict[str, int]:
   ...
 
-def _symptoms_count_to_frequencies(symptom_counts: dict | DictLike, num_days: int) -> dict[str, float]:
+def _symptom_count_to_frequencies(symptom_counts: dict[str, int], num_days: int) -> dict[str, float]:
     ...
 ```
 
-и переделать `symptom_frequency` через две функции выше. Тогда `symptom_frequency` можно будет легитимно использовать standalone при необходимости, а если необходимо и количество возникновений симптомов, и их частоты, то не придется дважды обрабатывать список entries.
+`symptom_frequency` вызывает обе функции. Тесты отдельно проверяют абсолютные
+числа, нормализацию по длительности периода и точность дробных значений.
 
-
-И переписать все тесты для `symptom_frequency` под `count_symptoms`, кроме теста на округление.
-Или продублировать.
-
-
-Нужно сюда же добавить подсчет appetite, energy, mood, sleep, pain, quality, engagement, статистик и средних. Мб даже отрисовку какую-никакую прикрутить.
+`count_state_statistics` рассчитывает среднее, стандартное отклонение, минимум
+и максимум по оценкам из дневника.
 
 ```python
 def count_state_statistics(
@@ -58,14 +55,11 @@ def count_state_statistics(
   from_date: date,
   to_date: date,
   local_tz: timezone | ZoneInfo | str = "Europe/Moscow"
-) -> dict[str, list[float, float]]:
+) -> dict[str, dict[str, float | None]]:
   ...
 ```
 
-```
-```
-
-count_per_state_statistics должно:
+`count_state_statistics` должна:
 0. Быть детерминированы
 1. Не выполнять I/O 
 2. Не изменять аргументы 
@@ -78,3 +72,11 @@ count_per_state_statistics должно:
 3. корректно обрабатывать несколько entries in a day.
 4. Не округлять статистики.
 5. Корректно обрабатывать datetimes с учетом часовых поясов (сделать один спорный datetime)
+
+## Метрики и отчёты
+
+`build_health_period_metrics` строит метрики периода по HA-003.
+`compare_health_periods` рассчитывает изменения по HA-004, а
+`find_food_symptom_associations` ищет ассоциации по HA-005. FastAPI передаёт
+результаты в PWA через `/api/v1/reports/health`. Порядок интеграции и формат
+ответа описаны в [CONTRACTS.md](CONTRACTS.md).
