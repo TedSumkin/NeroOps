@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { HealthReport, Summary } from "../src/types";
 
-test("loads health analytics for the selected dates and keeps basic reports offline", async ({ page, context }) => {
+test("loads health analytics and keeps basic reports available after a failure or offline", async ({ page, context }) => {
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
     const from = url.searchParams.get("from") ?? "";
@@ -64,6 +64,12 @@ test("loads health analytics for the selected dates and keeps basic reports offl
   await expect(page.getByText("Бодрость на прогулке", { exact: true })).toBeVisible();
   await expect(page.getByText("+1 к прошлому периоду", { exact: true })).toBeVisible();
   await expect(page.getByText("сухой корм", { exact: true })).toBeVisible();
+
+  await page.route("**/api/v1/reports/health?*", (route) => route.fulfill({ status: 503 }));
+  await page.getByLabel("По", { exact: true }).fill("2026-01-05");
+  await expect(page.getByText("Не удалось загрузить аналитику здоровья")).toBeVisible();
+  await expect(page.getByText("Общая бодрость", { exact: true })).toBeVisible();
+  await expect(page.locator(".score-report").getByText("1", { exact: true })).toBeVisible();
 
   await context.setOffline(true);
   await expect(page.getByText(/Аналитика здоровья требует связи с сервером/)).toBeVisible();

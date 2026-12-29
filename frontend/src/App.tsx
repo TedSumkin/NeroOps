@@ -743,7 +743,7 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
     && serverHealth.comparison.current.to_date === to
     ? serverHealth
     : undefined;
-  const scores = healthReport?.comparison.current.average_scores ?? cachedSummary.average_scores;
+  const scores = healthReport?.comparison.current.average_scores ?? summary.average_scores;
   const maxDaily = Math.max(1, ...summary.daily_counts.map((item) => item.count));
   return (
     <main>

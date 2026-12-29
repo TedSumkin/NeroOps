@@ -5,8 +5,6 @@ from datetime import UTC, date, datetime, timezone
 from statistics import fmean, median
 from zoneinfo import ZoneInfo
 
-import numpy as np
-
 from neroops.models import Entry, EntryType
 from neroops.schemas import (
     FoodSymptomAssociation,
@@ -275,7 +273,9 @@ def count_state_statistics(
     for key in aggregated_metrics:
         aggregated_metrics[key] = [elem for elem in aggregated_metrics[key] if elem is not None]
 
-    # calculate via numpy
+    # Only this calculation requires NumPy. The report API can run without it.
+    import numpy as np
+
     for key in result:
         for stat_key in calculated_stats:
             if not aggregated_metrics[key]:
