@@ -1,8 +1,9 @@
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -150,11 +151,23 @@ class AttachmentRead(BaseModel):
         return self
 
 
+def validate_utc_range(value: datetime) -> datetime:
+    if value.tzinfo is not None:
+        try:
+            value.astimezone(UTC)
+        except OverflowError as error:
+            raise ValueError("Timestamp outside supported UTC range") from error
+    return value
+
+
+EntryTimestamp = Annotated[datetime, AfterValidator(validate_utc_range)]
+
+
 class EntryBase(BaseModel):
     id: UUID
     pet_id: UUID
     type: EntryType
-    occurred_at: datetime
+    occurred_at: EntryTimestamp
     note: str | None = Field(default=None, max_length=4000)
     payload: dict[str, Any] = Field(default_factory=dict)
 
@@ -169,7 +182,7 @@ class EntryCreate(EntryBase):
 
 
 class EntryUpdate(BaseModel):
-    occurred_at: datetime | None = None
+    occurred_at: EntryTimestamp | None = None
     note: str | None = Field(default=None, max_length=4000)
     payload: dict[str, Any] | None = None
 

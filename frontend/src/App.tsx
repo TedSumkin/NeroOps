@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   checkHealth,
   deleteEntry as deleteServerEntry,
@@ -975,7 +975,7 @@ export default function App() {
     if (cachedPet) setPet(cachedPet);
   }, []);
 
-  const synchronize = useCallback(async () => {
+  const runSync = useCallback(async () => {
     if (!navigator.onLine) {
       setOnline(false);
       await loadLocal();
@@ -987,13 +987,20 @@ export default function App() {
       await fetchAllEntries();
       setPet(bootstrap.pet);
       setOnline(true);
-    } catch (error) {
+    } catch {
       setOnline(false);
-      throw error;
     } finally {
       await loadLocal();
     }
   }, [loadLocal]);
+
+  // Queue a fresh pass for changes made while another tab or request is syncing.
+  const localSync = useRef(Promise.resolve());
+  const synchronize = useCallback(async () => {
+    if (navigator.locks) return navigator.locks.request("neroops-sync", runSync);
+    localSync.current = localSync.current.then(runSync, runSync);
+    return localSync.current;
+  }, [runSync]);
 
   useEffect(() => {
     loadLocal().then(synchronize).catch(() => loadLocal());

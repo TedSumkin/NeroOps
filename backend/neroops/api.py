@@ -182,6 +182,13 @@ def list_entries(
     )
 
 
+@router.get("/entries/ids")
+def list_entry_ids(session: SessionDep) -> list[str]:
+    """Return a single-query snapshot for reconciling a paginated history."""
+    pet = get_default_pet(session)
+    return list(session.scalars(select(Entry.id).where(Entry.pet_id == pet.id)))
+
+
 @router.get("/entries/{entry_id}", response_model=EntryRead)
 def read_entry(entry_id: str, session: SessionDep) -> Entry:
     return get_entry_or_404(session, entry_id)
@@ -463,7 +470,8 @@ def _write_export(output: BinaryIO, pet: Pet, entries: list[Entry], settings: Se
                 path = settings.attachment_dir / attachment.stored_name
                 if path.exists():
                     name = f"attachments/{entry.id}/{attachment.filename}"
-                    if attachment.filename in filenames:
+                    filename_key = attachment.filename.casefold()
+                    if filename_key in filenames:
                         name = f"attachments/{entry.id}/{path.stem}/{attachment.filename}"
-                    filenames.add(attachment.filename)
+                    filenames.add(filename_key)
                     archive.write(path, name)

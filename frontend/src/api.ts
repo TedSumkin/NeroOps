@@ -1,4 +1,4 @@
-import { cacheEntries, completeQueueItem, getQueue, setMeta, updateQueue } from "./db";
+import { cacheEntries, completeQueueItem, getCachedEntries, getQueue, setMeta, updateQueue } from "./db";
 import type { Bootstrap, Entry, HealthReport, Pet, QueueItem, Summary } from "./types";
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -36,19 +36,43 @@ export async function fetchBootstrap(): Promise<Bootstrap> {
   return bootstrap;
 }
 
-export async function fetchAllEntries(): Promise<Entry[]> {
-  const entries: Entry[] = [];
+async function readEntryPages(): Promise<Map<string, Entry> | null> {
+  const entries = new Map<string, Entry>();
   const limit = 200;
-  let offset = 0;
+  let total: number | undefined;
+  let pagesRead = 0;
   while (true) {
-    const page = await request<{ items: Entry[]; total: number; limit: number; offset: number }>(
-      `/entries?limit=${limit}&offset=${offset}`,
+    const page = await request<{ items: Entry[]; total: number }>(
+      `/entries?limit=${limit}&offset=${entries.size}`,
     );
-    entries.push(...page.items);
-    offset += page.items.length;
-    if (offset >= page.total || page.items.length === 0) break;
+    pagesRead += 1;
+    total ??= page.total;
+    if (page.total !== total) return null;
+    for (const entry of page.items) {
+      if (entries.has(entry.id)) return null;
+      entries.set(entry.id, entry);
+    }
+    if (entries.size === total) break;
+    if (page.items.length === 0 || entries.size > total) return null;
   }
-  await cacheEntries(entries, { fullSnapshot: true });
+  if (pagesRead > 1) {
+    // Edits between pages can shift offsets without changing the total.
+    const ids = await request<string[]>("/entries/ids", { cache: "no-store" });
+    if (ids.length !== total || ids.some((id) => !entries.has(id))) return null;
+  }
+  return entries;
+}
+
+export async function fetchAllEntries(): Promise<Entry[]> {
+  const cached = await getCachedEntries();
+  const remote = (await readEntryPages()) ?? (await readEntryPages());
+  if (!remote) throw new Error("История изменилась во время загрузки. Повторите синхронизацию.");
+
+  const deletedIds = cached
+    .filter((entry) => entry.sync_status === "synced" && !remote.has(entry.id))
+    .map((entry) => entry.id);
+  const entries = [...remote.values()];
+  await cacheEntries(entries, deletedIds);
   return entries;
 }
 

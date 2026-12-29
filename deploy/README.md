@@ -38,7 +38,7 @@
    ~~~sh
    sudo install -d -m 0700 -o 10001 -g 10001 /srv/neroops/{data,scratch}
    docker compose -f compose.vps.yaml config --quiet
-   docker compose -f compose.vps.yaml up -d
+   docker compose -f compose.vps.yaml up -d --wait --wait-timeout 120
    docker compose -f compose.vps.yaml ps
    curl -fsS http://127.0.0.1:18000/api/v1/health
    ~~~

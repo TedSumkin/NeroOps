@@ -30,6 +30,7 @@ def test_entry_lifecycle_is_idempotent() -> None:
         assert created.status_code == 200
         assert repeated.status_code == 200
         assert repeated.json()["id"] == entry_id
+        assert client.get("/api/v1/entries/ids").json().count(entry_id) == 1
 
         page = client.get("/api/v1/entries", params={"type": "feeding"})
         assert page.status_code == 200
@@ -43,7 +44,8 @@ def test_entry_lifecycle_is_idempotent() -> None:
         assert updated.json()["payload"]["amount"] == 260
 
 
-def test_attachment_and_export() -> None:
+@pytest.mark.parametrize("second_name", ["nero.png", "Nero.PNG"])
+def test_attachment_and_export(second_name) -> None:
     with TestClient(app) as client:
         pet_id = client.get("/api/v1/bootstrap").json()["pet"]["id"]
         entry_id = str(uuid4())
@@ -78,7 +80,7 @@ def test_attachment_and_export() -> None:
 
         second = client.post(
             f"/api/v1/entries/{entry_id}/attachments",
-            files={"file": ("nero.png", b"second-image", "image/png")},
+            files={"file": (second_name, b"second-image", "image/png")},
         )
         assert second.status_code == 200
         exported = client.get("/api/v1/export")
@@ -88,7 +90,7 @@ def test_attachment_and_export() -> None:
             assert "entries.json" in names
             assert "entries.csv" in names
             files = [name for name in names if name.startswith(f"attachments/{entry_id}/")]
-            assert len(files) == 2
+            assert len({name.casefold() for name in files}) == 2
             assert {archive.read(name) for name in files} == {b"fake-png-content", b"second-image"}
 
 
@@ -211,3 +213,23 @@ def test_invalid_patch_leaves_entry_intact(changes) -> None:
 def test_unsupported_calendar_boundaries(url) -> None:
     with TestClient(app, raise_server_exceptions=False) as client:
         assert client.get("/api/v1" + url).status_code == 400
+
+
+@pytest.mark.parametrize("timestamp", ["0001-01-01T00:00:00+03:00", "9999-12-31T23:59:59-01:00"])
+def test_reject_utc_timestamp_overflow_on_create_and_edit(timestamp) -> None:
+    with TestClient(app) as client:
+        entry_id = str(uuid4())
+        body = {
+            "id": entry_id,
+            "pet_id": client.get("/api/v1/bootstrap").json()["pet"]["id"],
+            "type": "note",
+            "occurred_at": timestamp,
+        }
+        url = f"/api/v1/entries/{entry_id}"
+        assert client.post("/api/v1/entries", json=body).status_code == 422
+        assert client.get(url).status_code == 404
+        body["occurred_at"] = datetime.now(UTC).isoformat()
+        created = client.post("/api/v1/entries", json=body)
+        assert created.status_code == 200
+        assert client.patch(url, json={"occurred_at": timestamp}).status_code == 422
+        assert client.get(url).json() == created.json()

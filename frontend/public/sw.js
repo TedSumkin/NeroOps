@@ -26,21 +26,38 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+async function loadShellResource(request) {
+  let response;
+  try {
+    response = await fetch(request);
+  } catch {
+    // An offline request has no HTTP response.
+  }
+  if (!response || response.status >= 500) {
+    const cached = await caches.match(request);
+    if (cached) return cached;
+    if (request.mode === "navigate") {
+      const index = await caches.match("/");
+      if (index) return index;
+    }
+    return response || Response.error();
+  }
+  if (response.ok) {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(request, response.clone());
+    } catch {
+      // Storage pressure must not prevent an online load.
+    }
+  }
+  return response;
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
 
-  event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (!response.ok) return response;
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        return response;
-      })
-      .catch(async () => (await caches.match(request)) ||
-        (request.mode === "navigate" && await caches.match("/")) || Response.error()),
-  );
+  event.respondWith(loadShellResource(request));
 });
 
