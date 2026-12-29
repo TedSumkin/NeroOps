@@ -34,11 +34,31 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-export async function cacheEntries(entries: Entry[]): Promise<void> {
+export async function cacheEntries(entries: Entry[], { fullSnapshot = false } = {}): Promise<void> {
   const db = await openDatabase();
-  const transaction = db.transaction(ENTRY_STORE, "readwrite");
+  const transaction = db.transaction([ENTRY_STORE, QUEUE_STORE], "readwrite");
   const store = transaction.objectStore(ENTRY_STORE);
-  for (const entry of entries) store.put({ ...entry, sync_status: "synced" });
+  const pending = transaction.objectStore(QUEUE_STORE).getAllKeys();
+  return new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+    pending.onsuccess = () => {
+      const queued = new Set(pending.result);
+      // A bootstrap page is partial. Only a complete list can confirm remote deletions.
+      if (fullSnapshot) {
+        const remote = new Set(entries.map((entry) => entry.id));
+        const keys = store.getAllKeys();
+        keys.onsuccess = () => {
+          for (const key of keys.result) {
+            if (!queued.has(key) && !remote.has(String(key))) store.delete(key);
+          }
+        };
+      }
+      for (const entry of entries) {
+        if (!queued.has(entry.id)) store.put({ ...entry, sync_status: "synced" });
+      }
+    };
+  });
 }
 
 export async function cacheEntry(entry: Entry): Promise<void> {

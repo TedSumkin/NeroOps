@@ -76,13 +76,20 @@ def test_attachment_and_export() -> None:
         attachment_url = uploaded.json()["url"]
         assert client.get(attachment_url).content == b"fake-png-content"
 
+        second = client.post(
+            f"/api/v1/entries/{entry_id}/attachments",
+            files={"file": ("nero.png", b"second-image", "image/png")},
+        )
+        assert second.status_code == 200
         exported = client.get("/api/v1/export")
         assert exported.status_code == 200
         with ZipFile(io.BytesIO(exported.content)) as archive:
             names = archive.namelist()
             assert "entries.json" in names
             assert "entries.csv" in names
-            assert any(name.endswith("nero.png") for name in names)
+            files = [name for name in names if name.startswith(f"attachments/{entry_id}/")]
+            assert len(files) == 2
+            assert {archive.read(name) for name in files} == {b"fake-png-content", b"second-image"}
 
 
 def test_health_report_compares_adjacent_periods_and_limits_food_associations(monkeypatch) -> None:
@@ -157,3 +164,50 @@ def test_health_report_handles_empty_single_day_and_rejects_inverted_range() -> 
             "/api/v1/reports/health", params={"from": "2026-03-02", "to": "2026-03-01"}
         )
         assert response.status_code == 400
+
+
+def test_unknown_api_route_does_not_serve_spa() -> None:
+    with TestClient(app) as client:
+        response = client.get("/api/v1/missing")
+        assert response.status_code == 404
+        assert response.json()["detail"]
+        assert client.get("/journal").headers["content-type"].startswith("text/html")
+
+
+def test_partial_pet_update_preserves_omitted_fields() -> None:
+    with TestClient(app) as client:
+        original = client.get("/api/v1/bootstrap").json()["pet"]
+        updated = client.patch("/api/v1/pet", json={"name": original["name"]})
+        assert updated.json() == original
+
+
+@pytest.mark.parametrize(
+    "changes", [{"payload": {"weight_kg": -1}}, {"occurred_at": None}, {"payload": None}]
+)
+def test_invalid_patch_leaves_entry_intact(changes) -> None:
+    with TestClient(app, raise_server_exceptions=False) as client:
+        entry_id = str(uuid4())
+        body = {
+            "id": entry_id,
+            "pet_id": client.get("/api/v1/bootstrap").json()["pet"]["id"],
+            "type": "weight",
+            "occurred_at": datetime.now(UTC).isoformat(),
+            "payload": {"weight_kg": 23},
+        }
+        before = client.post("/api/v1/entries", json=body)
+        url = f"/api/v1/entries/{entry_id}"
+        assert client.patch(url, json=changes).status_code == 422
+        assert client.get(url).json() == before.json()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/entries?to_date=9999-12-31",
+        "/entries?from_date=0001-01-01",
+        "/reports/summary?from=9999-12-31&to=9999-12-31",
+    ],
+)
+def test_unsupported_calendar_boundaries(url) -> None:
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assert client.get("/api/v1" + url).status_code == 400

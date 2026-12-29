@@ -109,7 +109,7 @@ make backup
 ## Docker
 
 ```bash
-docker-compose up --build
+docker compose up --build
 ```
 
 Контейнер доступен только на `127.0.0.1:8000`, а `data/` остаётся на хосте.

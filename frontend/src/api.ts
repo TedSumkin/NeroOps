@@ -48,7 +48,7 @@ export async function fetchAllEntries(): Promise<Entry[]> {
     offset += page.items.length;
     if (offset >= page.total || page.items.length === 0) break;
   }
-  await cacheEntries(entries);
+  await cacheEntries(entries, { fullSnapshot: true });
   return entries;
 }
 
@@ -120,8 +120,7 @@ export async function syncQueue(onChange?: () => void): Promise<void> {
         await uploadAttachment(item.entry.id, file.id, file.blob, file.name);
       }
       if (item.files.length > 0) {
-        const refreshed = await fetch(`/api/v1/entries/${item.entry.id}`);
-        if (refreshed.ok) serverEntry = (await refreshed.json()) as Entry;
+        serverEntry = await request<Entry>(`/entries/${item.entry.id}`);
       }
       await completeQueueItem(item.id, serverEntry);
     } catch (error) {

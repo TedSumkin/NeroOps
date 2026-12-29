@@ -33,4 +33,4 @@ uninstall-service:
 	.venv/bin/python scripts/install_launch_agents.py --uninstall
 
 docker:
-	docker-compose up --build
+	docker compose up --build
