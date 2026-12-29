@@ -22,10 +22,16 @@ from neroops.schemas import (
     EntryPage,
     EntryRead,
     EntryUpdate,
+    HealthReportResponse,
     PetRead,
     PetUpdate,
     SummaryResponse,
     validate_payload,
+)
+from neroops.services.health_analytics import (
+    build_health_period_metrics,
+    compare_health_periods,
+    find_food_symptom_associations,
 )
 from neroops.services.reports import build_summary
 from neroops.services.storage import InvalidUpload, save_upload
@@ -290,6 +296,13 @@ def today_dashboard(session: SessionDep, settings: SettingsDep) -> SummaryRespon
     )
 
 
+def validate_report_range(from_date: date, to_date: date) -> None:
+    if to_date < from_date:
+        raise HTTPException(status_code=400, detail="'to' must not be earlier than 'from'")
+    if (to_date - from_date).days > 3660:
+        raise HTTPException(status_code=400, detail="Date range is too large")
+
+
 @router.get("/reports/summary", response_model=SummaryResponse)
 def report_summary(
     session: SessionDep,
@@ -297,15 +310,40 @@ def report_summary(
     from_date: Annotated[date, Query(alias="from")],
     to_date: Annotated[date, Query(alias="to")],
 ) -> SummaryResponse:
-    if to_date < from_date:
-        raise HTTPException(status_code=400, detail="'to' must not be earlier than 'from'")
-    if (to_date - from_date).days > 3660:
-        raise HTTPException(status_code=400, detail="Date range is too large")
+    validate_report_range(from_date, to_date)
     return build_summary(
         date_range_query(session, settings, from_date, to_date),
         from_date,
         to_date,
         settings.timezone,
+    )
+
+
+@router.get("/reports/health", response_model=HealthReportResponse)
+def report_health(
+    session: SessionDep,
+    settings: SettingsDep,
+    from_date: Annotated[date, Query(alias="from")],
+    to_date: Annotated[date, Query(alias="to")],
+) -> HealthReportResponse:
+    validate_report_range(from_date, to_date)
+    period_days = (to_date - from_date).days + 1
+    if from_date.toordinal() <= period_days + 1 or to_date == date.max:
+        raise HTTPException(status_code=400, detail="Date range cannot be compared")
+
+    previous_from = from_date - timedelta(days=period_days)
+    previous_to = from_date - timedelta(days=1)
+    start = local_midnight_utc(from_date, settings.timezone)
+    entries = date_range_query(session, settings, previous_from, to_date)
+    current_entries = [entry for entry in entries if entry.occurred_at >= start]
+    previous_entries = [entry for entry in entries if entry.occurred_at < start]
+    current = build_health_period_metrics(current_entries, from_date, to_date, settings.timezone)
+    previous = build_health_period_metrics(
+        previous_entries, previous_from, previous_to, settings.timezone
+    )
+    return HealthReportResponse(
+        comparison=compare_health_periods(current, previous),
+        food_associations=find_food_symptom_associations(current_entries),
     )
 
 

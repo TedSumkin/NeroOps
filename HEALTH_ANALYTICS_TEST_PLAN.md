@@ -258,5 +258,5 @@ SQLite, обращаться к API или использовать фиксту
 - тесты читаются как спецификация поведения;
 - `./.venv/bin/pytest tests/test_health_analytics.py -q` проходит;
 - после реализации `./.venv/bin/pytest -q` проходит;
-- после реализации `./.venv/bin/ruff check backend tests` проходит.
+- после реализации `./.venv/bin/ruff check backend tests` проходит
 

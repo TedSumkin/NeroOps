@@ -598,6 +598,24 @@ section {
   border-bottom: 0;
 }
 
+.health-report-list > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+
+.health-report-list small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.health-symptoms {
+  margin-top: 10px;
+}
+
 .score-report {
   display: grid;
   gap: 12px;
@@ -623,6 +641,11 @@ section {
   height: 100%;
   border-radius: 999px;
   background: #5f836f;
+}
+
+.score-report small {
+  grid-column: 2 / -1;
+  color: var(--muted);
 }
 
 .settings-card {

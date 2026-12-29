@@ -75,3 +75,45 @@ export interface Summary {
   daily_counts: Array<{ date: string; count: number }>;
 }
 
+export interface HealthPeriodMetrics {
+  from_date: string;
+  to_date: string;
+  period_days: number;
+  symptom_free_days: number;
+  symptom_free_day_share: number;
+  symptom_days: number;
+  total_symptom_episodes: number;
+  symptom_episodes_per_7_days: number;
+  symptom_counts: Record<string, number>;
+  average_scores: Record<string, number>;
+}
+
+export interface MetricDelta {
+  current: number;
+  previous: number;
+  absolute: number;
+  relative: number | null;
+}
+
+export interface PeriodComparison {
+  current: HealthPeriodMetrics;
+  previous: HealthPeriodMetrics;
+  symptom_free_day_share: MetricDelta;
+  symptom_episodes_per_7_days: MetricDelta;
+  average_scores: Record<string, MetricDelta>;
+}
+
+export interface FoodSymptomAssociation {
+  food: string;
+  feeding_count: number;
+  feedings_followed_by_symptom: number;
+  association_rate: number;
+  symptom_counts: Record<string, number>;
+  median_latency_hours: number | null;
+}
+
+export interface HealthReport {
+  comparison: PeriodComparison;
+  food_associations: FoodSymptomAssociation[];
+}
+
