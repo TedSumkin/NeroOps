@@ -18,4 +18,4 @@ RUN pip install --no-cache-dir .
 COPY --from=frontend /app/frontend/dist ./frontend/dist
 COPY frontend/public/fallback.html ./frontend/public/fallback.html
 EXPOSE 8000
-CMD ["uvicorn", "neroops.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "neroops.main:app", "--app-dir", "/app/backend", "--host", "0.0.0.0", "--port", "8000"]

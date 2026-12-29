@@ -1,9 +1,11 @@
 import csv
 import io
 import json
+import tempfile
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, BinaryIO
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
@@ -359,7 +361,30 @@ def export_data(session: SessionDep, settings: SettingsDep) -> StreamingResponse
         )
     )
 
-    output = io.BytesIO()
+    # Keep the archive on disk even for a large photo library.
+    output = tempfile.TemporaryFile()
+    try:
+        _write_export(output, pet, entries, settings)
+        output.seek(0)
+    except BaseException:
+        output.close()
+        raise
+
+    filename = f"neroops-export-{date.today().isoformat()}.zip"
+    return StreamingResponse(
+        _export_chunks(output),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _export_chunks(output: BinaryIO) -> Iterator[bytes]:
+    with output:
+        while chunk := output.read(256 * 1024):
+            yield chunk
+
+
+def _write_export(output: BinaryIO, pet: Pet, entries: list[Entry], settings: Settings) -> None:
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(
             "pet.json",
@@ -401,11 +426,3 @@ def export_data(session: SessionDep, settings: SettingsDep) -> StreamingResponse
                 path = settings.attachment_dir / attachment.stored_name
                 if path.exists():
                     archive.write(path, f"attachments/{entry.id}/{attachment.filename}")
-
-    output.seek(0)
-    filename = f"neroops-export-{date.today().isoformat()}.zip"
-    return StreamingResponse(
-        output,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
