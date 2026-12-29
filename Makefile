@@ -32,5 +32,7 @@ install-service: build
 uninstall-service:
 	.venv/bin/python scripts/install_launch_agents.py --uninstall
 
+COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then echo docker compose; else echo docker-compose; fi)
+
 docker:
-	docker-compose up --build
+	$(COMPOSE) up --build

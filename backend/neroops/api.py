@@ -1,14 +1,19 @@
 import csv
 import io
 import json
+import tempfile
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, BinaryIO
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy import func, select
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from neroops.config import Settings, get_settings
@@ -103,7 +108,7 @@ def bootstrap(session: SessionDep) -> BootstrapResponse:
 @router.patch("/pet", response_model=PetRead)
 def update_pet(payload: PetUpdate, session: SessionDep) -> Pet:
     pet = get_default_pet(session)
-    for field, value in payload.model_dump().items():
+    for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(pet, field, value)
     session.commit()
     session.refresh(pet)
@@ -120,17 +125,21 @@ def create_entry(payload: EntryCreate, session: SessionDep) -> Entry:
     if pet is None:
         raise HTTPException(status_code=404, detail="Pet not found")
 
-    entry = Entry(
-        id=str(payload.id),
-        pet_id=str(payload.pet_id),
-        type=payload.type,
-        occurred_at=payload.occurred_at,
-        note=payload.note,
-        payload=payload.payload,
+    # Two sync requests may pass the initial lookup before either one commits.
+    session.execute(
+        insert(Entry)
+        .values(
+            id=str(payload.id),
+            pet_id=str(payload.pet_id),
+            type=payload.type,
+            occurred_at=payload.occurred_at,
+            note=payload.note,
+            payload=payload.payload,
+        )
+        .on_conflict_do_nothing(index_elements=[Entry.id])
     )
-    session.add(entry)
     session.commit()
-    return get_entry_or_404(session, entry.id)
+    return get_entry_or_404(session, str(payload.id))
 
 
 @router.get("/entries", response_model=EntryPage)
@@ -151,7 +160,7 @@ def list_entries(
         filters.append(Entry.occurred_at >= local_midnight_utc(from_date, settings.timezone))
     if to_date:
         filters.append(
-            Entry.occurred_at < local_midnight_utc(to_date + timedelta(days=1), settings.timezone)
+            Entry.occurred_at < local_midnight_utc(to_date, settings.timezone, next_day=True)
         )
 
     total = session.scalar(select(func.count(Entry.id)).where(*filters)) or 0
@@ -160,7 +169,7 @@ def list_entries(
             select(Entry)
             .options(selectinload(Entry.attachments))
             .where(*filters)
-            .order_by(Entry.occurred_at.desc())
+            .order_by(Entry.occurred_at.desc(), Entry.id)
             .limit(limit)
             .offset(offset)
         )
@@ -173,6 +182,13 @@ def list_entries(
     )
 
 
+@router.get("/entries/ids")
+def list_entry_ids(session: SessionDep) -> list[str]:
+    """Return a single-query snapshot for reconciling a paginated history."""
+    pet = get_default_pet(session)
+    return list(session.scalars(select(Entry.id).where(Entry.pet_id == pet.id)))
+
+
 @router.get("/entries/{entry_id}", response_model=EntryRead)
 def read_entry(entry_id: str, session: SessionDep) -> Entry:
     return get_entry_or_404(session, entry_id)
@@ -182,8 +198,13 @@ def read_entry(entry_id: str, session: SessionDep) -> Entry:
 def update_entry(entry_id: str, payload: EntryUpdate, session: SessionDep) -> Entry:
     entry = get_entry_or_404(session, entry_id)
     changes = payload.model_dump(exclude_unset=True)
+    if "occurred_at" in changes and changes["occurred_at"] is None:
+        raise HTTPException(status_code=422, detail="occurred_at cannot be null")
     if "payload" in changes:
-        changes["payload"] = validate_payload(entry.type, changes["payload"])
+        try:
+            changes["payload"] = validate_payload(entry.type, changes["payload"])
+        except ValidationError as error:
+            raise HTTPException(status_code=422, detail=error.errors()[0]["msg"]) from error
     for field, value in changes.items():
         setattr(entry, field, value)
     session.commit()
@@ -231,9 +252,29 @@ async def create_attachment(
         size_bytes=size,
         sha256=sha256,
     )
-    session.add(attachment)
-    session.commit()
-    session.refresh(attachment)
+    try:
+        session.add(attachment)
+        session.flush()
+        # SQLite serializes writes. Recheck under the write lock after streaming the file.
+        count = session.scalar(
+            select(func.count(Attachment.id)).where(Attachment.entry_id == entry_id)
+        )
+        if count is not None and count > 5:
+            raise HTTPException(status_code=400, detail="An entry can have at most 5 attachments")
+        session.commit()
+    except Exception as error:
+        session.rollback()
+        (settings.attachment_dir / stored_name).unlink(missing_ok=True)
+        if isinstance(error, IntegrityError):
+            if attachment_id and (existing := session.get(Attachment, attachment_id)):
+                if existing.entry_id != entry_id:
+                    raise HTTPException(
+                        status_code=409, detail="Attachment ID already exists"
+                    ) from error
+                return existing
+            if session.get(Entry, entry_id) is None:
+                raise HTTPException(status_code=404, detail="Entry not found") from error
+        raise
     return attachment
 
 
@@ -259,9 +300,14 @@ def delete_attachment(attachment_id: str, session: SessionDep, settings: Setting
     (settings.attachment_dir / stored_name).unlink(missing_ok=True)
 
 
-def local_midnight_utc(day: date, timezone_name: str) -> datetime:
-    local_time = datetime.combine(day, time.min, tzinfo=ZoneInfo(timezone_name))
-    return local_time.astimezone(UTC)
+def local_midnight_utc(day: date, timezone_name: str, *, next_day: bool = False) -> datetime:
+    try:
+        if next_day:
+            day += timedelta(days=1)
+        local_time = datetime.combine(day, time.min, tzinfo=ZoneInfo(timezone_name))
+        return local_time.astimezone(UTC)
+    except OverflowError as error:
+        raise HTTPException(status_code=400, detail="Date outside supported range") from error
 
 
 def date_range_query(
@@ -277,8 +323,7 @@ def date_range_query(
             .where(
                 Entry.pet_id == pet.id,
                 Entry.occurred_at >= local_midnight_utc(from_date, settings.timezone),
-                Entry.occurred_at
-                < local_midnight_utc(to_date + timedelta(days=1), settings.timezone),
+                Entry.occurred_at < local_midnight_utc(to_date, settings.timezone, next_day=True),
             )
             .order_by(Entry.occurred_at)
         )
@@ -359,7 +404,30 @@ def export_data(session: SessionDep, settings: SettingsDep) -> StreamingResponse
         )
     )
 
-    output = io.BytesIO()
+    # Keep the archive on disk even for a large photo library.
+    output = tempfile.TemporaryFile()
+    try:
+        _write_export(output, pet, entries, settings)
+        output.seek(0)
+    except BaseException:
+        output.close()
+        raise
+
+    filename = f"neroops-export-{date.today().isoformat()}.zip"
+    return StreamingResponse(
+        _export_chunks(output),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _export_chunks(output: BinaryIO) -> Iterator[bytes]:
+    with output:
+        while chunk := output.read(256 * 1024):
+            yield chunk
+
+
+def _write_export(output: BinaryIO, pet: Pet, entries: list[Entry], settings: Settings) -> None:
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(
             "pet.json",
@@ -397,15 +465,13 @@ def export_data(session: SessionDep, settings: SettingsDep) -> StreamingResponse
         archive.writestr("entries.csv", csv_buffer.getvalue())
 
         for entry in entries:
+            filenames: set[str] = set()
             for attachment in entry.attachments:
                 path = settings.attachment_dir / attachment.stored_name
                 if path.exists():
-                    archive.write(path, f"attachments/{entry.id}/{attachment.filename}")
-
-    output.seek(0)
-    filename = f"neroops-export-{date.today().isoformat()}.zip"
-    return StreamingResponse(
-        output,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+                    name = f"attachments/{entry.id}/{attachment.filename}"
+                    filename_key = attachment.filename.casefold()
+                    if filename_key in filenames:
+                        name = f"attachments/{entry.id}/{path.stem}/{attachment.filename}"
+                    filenames.add(filename_key)
+                    archive.write(path, name)

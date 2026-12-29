@@ -3,7 +3,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -59,6 +59,8 @@ if assets_dir.exists():
 
 @app.get("/{path:path}", include_in_schema=False)
 def serve_spa(path: str) -> FileResponse:
+    if path == "api" or path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not found")
     requested = (frontend_dist / path).resolve()
     if path and requested.is_relative_to(frontend_dist.resolve()) and requested.is_file():
         return FileResponse(requested)

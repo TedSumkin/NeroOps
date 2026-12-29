@@ -11,7 +11,7 @@ from docx import Document
 from docx.enum.section import WD_SECTION_START
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.oxml import OxmlElement
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Inches, Mm, Pt, RGBColor
@@ -19,9 +19,20 @@ from docx.shared import Cm, Inches, Mm, Pt, RGBColor
 
 DOCUMENT_TITLE = "NeroOps. Описание программы"
 DOCUMENT_VERSION = "0.1.0"
-SOURCE_COMMIT = "65dfa81"
-SOURCE_BRANCH = "health_analytics"
-BUILD_DATE = date(2026, 8, 3)
+SOURCE_COMMIT = "54d45da"
+SOURCE_BRANCH = "main"
+BUILD_DATE = date(2026, 12, 29)
+# Cached TOC page numbers for this rendering. Word recalculates the TOC on open.
+TOC_PAGES = (
+    4, 4, 4, 5, 5,  # General information
+    5, 5, 6, 7,  # Purpose
+    7, 7, 8, 9, 9, 10, 11, 12, 13, 13,  # Logical structure
+    14, 14, 14, 15,  # Equipment
+    15, 15, 15, 16, 16,  # Startup
+    17, 17, 17, 17, 18, 18,  # Input
+    18, 18, 19, 19, 20,  # Output
+    20, 21, 22, 23,  # References and appendices
+)
 
 BLACK = "000000"
 GRAY = "666666"
@@ -219,21 +230,45 @@ def add_field(run, instruction: str, placeholder: str = "") -> None:
     run._r.extend([begin, instr, separate, text, end])
 
 
-def add_toc(paragraph) -> None:
-    run = paragraph.add_run()
+def add_toc(doc: Document, anchor) -> None:
+    headings = [p for p in doc.paragraphs if p.style.name in {"Heading 1", "Heading 2"}]
+    entries = [anchor.insert_paragraph_before() for heading in headings]
     begin = OxmlElement("w:fldChar")
     begin.set(qn("w:fldCharType"), "begin")
     begin.set(qn("w:dirty"), "true")
     instr = OxmlElement("w:instrText")
     instr.set(qn("xml:space"), "preserve")
-    instr.text = ' TOC \\o "1-3" \\h \\z \\u '
+    instr.text = ' TOC \\o "1-2" \\h \\z \\u '
     separate = OxmlElement("w:fldChar")
     separate.set(qn("w:fldCharType"), "separate")
-    placeholder = OxmlElement("w:t")
-    placeholder.text = "Содержание будет обновлено при открытии документа"
+    entries[0].add_run()._r.extend([begin, instr, separate])
+
+    for index, (heading, entry) in enumerate(zip(headings, entries, strict=True)):
+        bookmark = f"section_{index + 1}"
+        add_bookmark(heading, bookmark, index + 3)
+        fmt = entry.paragraph_format
+        top_level = heading.style.name == "Heading 1"
+        fmt.left_indent = Mm(0 if top_level else 5)
+        fmt.first_line_indent = Pt(0)
+        fmt.space_before = Pt(0)
+        fmt.space_after = Pt(0)
+        fmt.line_spacing = Pt(14)
+        fmt.tab_stops.add_tab_stop(Mm(CONTENT_WIDTH_MM), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+
+        link = OxmlElement("w:hyperlink")
+        link.set(qn("w:anchor"), bookmark)
+        run = entry.add_run(heading.text)
+        set_run_font(run, size=12, bold=top_level)
+        link.append(run._r)
+        entry._p.append(link)
+        page = str(TOC_PAGES[index]) if index < len(TOC_PAGES) else ""
+        run = entry.add_run("\t")
+        set_run_font(run, size=12)
+        add_field(run, f" PAGEREF {bookmark} \\h ", page)
+
     end = OxmlElement("w:fldChar")
     end.set(qn("w:fldCharType"), "end")
-    run._r.extend([begin, instr, separate, placeholder, end])
+    entries[-1].add_run()._r.append(end)
 
 
 def set_update_fields_on_open(doc: Document) -> None:
@@ -603,8 +638,20 @@ def create_architecture_diagram(path: Path) -> None:
     width, height = 1900, 720
     image = Image.new("RGB", (width, height), f"#{WHITE}")
     draw = ImageDraw.Draw(image)
-    font_path = Path("C:/Windows/Fonts/arial.ttf")
-    bold_path = Path("C:/Windows/Fonts/arialbd.ttf")
+    font_pairs = [
+        (Path("C:/Windows/Fonts/arial.ttf"), Path("C:/Windows/Fonts/arialbd.ttf")),
+        (
+            Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+            Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+        ),
+        (
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        ),
+    ]
+    font_path, bold_path = next(
+        (regular, bold) for regular, bold in font_pairs if regular.is_file() and bold.is_file()
+    )
     font = ImageFont.truetype(str(font_path), 28)
     bold = ImageFont.truetype(str(bold_path), 32)
     small = ImageFont.truetype(str(font_path), 24)
@@ -678,17 +725,17 @@ def add_title_page(doc: Document) -> None:
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.first_line_indent = Pt(0)
     p.paragraph_format.line_spacing = 1.0
-    r = p.add_run("2026")
+    r = p.add_run(str(BUILD_DATE.year))
     set_run_font(r, size=14)
     p.add_run().add_break(WD_BREAK.PAGE)
 
 
-def add_front_matter(doc: Document) -> None:
+def add_front_matter(doc: Document):
     h = doc.add_paragraph("АННОТАЦИЯ", style="Front Heading")
     add_bookmark(h, "annotation", 1)
     add_body(
         doc,
-        "Настоящий документ содержит описание программы NeroOps версии 0.1.0 — приватного устанавливаемого веб-приложения для ведения дневника здоровья и повседневной жизни домашнего животного. Документ подготовлен по исходному коду репозитория NeroOps в ветке health_analytics, состояние 65dfa81 от 03.08.2026.",
+        f"NeroOps версии {DOCUMENT_VERSION} — приватное устанавливаемое веб-приложение для ведения дневника здоровья и повседневной жизни домашнего животного. Основание описания — ветка «{SOURCE_BRANCH}» репозитория NeroOps, коммит {SOURCE_COMMIT} от {BUILD_DATE:%d.%m.%Y}.",
     )
     add_body(
         doc,
@@ -696,7 +743,7 @@ def add_front_matter(doc: Document) -> None:
     )
     add_body(
         doc,
-        "Описание охватывает функции, подключённые к пользовательскому интерфейсу и HTTP API: ведение записей, работу с вложениями, историю, агрегированные отчёты, офлайн-очередь, экспорт и резервное копирование. Экспериментальные функции расширенной аналитики здоровья, присутствующие в исходной ветке, не рассматриваются как введённые в эксплуатацию, поскольку они не подключены к API и пользовательскому интерфейсу.",
+        "Описание охватывает ведение записей и вложений, просмотр истории, офлайн-очередь, экспорт и резервное копирование. Экран «Отчёты» показывает общую сводку, метрики здоровья за выбранные даты, сравнение с предыдущим периодом и частоту появления записей о симптомах после кормлений.",
     )
     add_note(
         doc,
@@ -707,11 +754,7 @@ def add_front_matter(doc: Document) -> None:
 
     h = doc.add_paragraph("СОДЕРЖАНИЕ", style="Front Heading")
     add_bookmark(h, "contents", 2)
-    toc = doc.add_paragraph()
-    toc.paragraph_format.first_line_indent = Pt(0)
-    toc.paragraph_format.line_spacing = 1.0
-    add_toc(toc)
-    doc.add_page_break()
+    return doc.add_page_break()
 
 
 def build_document(output: Path) -> None:
@@ -730,7 +773,7 @@ def build_document(output: Path) -> None:
     props.comments = f"Основание: ветка {SOURCE_BRANCH}, коммит {SOURCE_COMMIT}"
 
     add_title_page(doc)
-    add_front_matter(doc)
+    contents_end = add_front_matter(doc)
 
     add_heading(doc, "1 Общие сведения", 1, page_break_before=True)
     add_heading(doc, "1.1 Обозначение и наименование программы", 2)
@@ -743,7 +786,7 @@ def build_document(output: Path) -> None:
     )
     add_body(
         doc,
-        f"Основание описания: исходный репозиторий NeroOps, ветка «{SOURCE_BRANCH}», коммит {SOURCE_COMMIT}; дата анализа — 03.08.2026.",
+        f"Исходный код для описания взят из ветки «{SOURCE_BRANCH}» репозитория NeroOps, коммит {SOURCE_COMMIT} от {BUILD_DATE:%d.%m.%Y}.",
     )
 
     add_heading(doc, "1.2 Программное обеспечение, необходимое для функционирования", 2)
@@ -753,6 +796,7 @@ def build_document(output: Path) -> None:
         [
             ["Сервер", "Python 3.12 или новее; пакет NeroOps и зависимости из pyproject.toml", "Запуск FastAPI, работа с БД, миграциями, отчётами и файлами"],
             ["Сервер", "FastAPI, Uvicorn, Pydantic Settings, SQLAlchemy, Alembic, python-multipart, tzdata", "HTTP API, валидация, хранение, миграции и обработка часовых поясов"],
+            ["Аналитический модуль", "NumPy", "Расчёт описательных статистик в count_state_statistics; отчёт о здоровье рассчитывается средствами стандартной библиотеки Python"],
             ["Клиент", "Современный браузер с JavaScript, IndexedDB, Service Worker, Fetch API, Web Crypto и Canvas API", "Работа PWA, локальный кэш, офлайн-очередь и подготовка изображений"],
             ["Сборка", "Node.js 24 или новее и npm; TypeScript 5.9, Vite 8", "Сборка клиентской части React"],
             ["Контейнер", "Docker и Docker Compose — при контейнерном способе запуска", "Сборка и изолированный запуск приложения"],
@@ -810,6 +854,7 @@ def build_document(output: Path) -> None:
         "просмотр хронологии, фильтрация по типу, изменение и удаление записей;",
         "отображение сводки текущего дня: количество событий, минуты прогулок, симптомы и последний вес;",
         "формирование агрегированного отчёта за заданный период по активности, типам записей, симптомам, средним оценкам и весу;",
+        "расчёт метрик здоровья, сравнение с непосредственно предшествующим периодом и поиск временных ассоциаций между кормлениями и симптомами;",
         "локальное кэширование истории и постановка новых записей в офлайн-очередь;",
         "экспорт пользовательских данных в ZIP с JSON, CSV и вложениями;",
         "создание согласованной резервной копии SQLite и каталога вложений;",
@@ -825,8 +870,8 @@ def build_document(output: Path) -> None:
         "для редактирования и удаления уже синхронизированных записей, изменения профиля, серверных отчётов и экспорта требуется доступ к серверу; создание новой записи возможно офлайн;",
         "на одну запись допускается не более пяти вложений; размер одного вложения — не более 12 МиБ; разрешены JPEG, PNG, WebP, HEIC и PDF;",
         "проверка типа вложения основана на MIME-типе запроса; анализ фактической сигнатуры файла не реализован;",
-        "диапазон серверного отчёта не может превышать 3660 дней;",
-        "расширенные метрики здоровья из экспериментального модуля health_analytics не подключены к пользовательскому интерфейсу и API версии 0.1.0;",
+        "разность дат to − from для серверных отчётов не превышает 3660 дней; обе даты входят в период;",
+        "без связи с сервером экран «Отчёты» показывает общую сводку по сохранённым записям; метрики здоровья, сравнение и ассоциации рассчитываются на сервере;",
         "объём базы данных и архивов не ограничивается программой и зависит от числа записей и вложений;",
         "программа не является медицинским изделием и не должна использоваться как единственный источник для клинических решений.",
     ]
@@ -870,7 +915,8 @@ def build_document(output: Path) -> None:
             ["Доступ к БД", "backend/neroops/database.py", "SQLAlchemy engine и sessions; включение foreign_keys и WAL"],
             ["Модели", "backend/neroops/models.py", "Pet, Entry, Attachment, EntryType и хранение времени в UTC"],
             ["Схемы", "backend/neroops/schemas.py", "Pydantic-валидация входных payload и модели ответов"],
-            ["Отчёты", "backend/neroops/services/reports.py", "Чистое агрегирование выбранных записей в SummaryResponse"],
+            ["Общая сводка", "backend/neroops/services/reports.py", "Агрегирование выбранных записей в SummaryResponse"],
+            ["Аналитика здоровья", "backend/neroops/services/health_analytics.py", "Метрики периода, сравнение долей и частот, ассоциации кормлений и симптомов"],
             ["Файловое хранение", "backend/neroops/services/storage.py", "Проверка MIME/размера, потоковая запись, SHA-256 и очистка частичного файла"],
             ["Миграции", "migrations/", "Создание и развитие схемы SQLite через Alembic"],
             ["Корневой UI", "frontend/src/App.tsx", "Экраны, формы, локальные сводки и координация синхронизации"],
@@ -924,9 +970,9 @@ def build_document(output: Path) -> None:
         "Изменение синхронизированной записи выполняется PATCH-запросом. Тип записи остаётся неизменным, а payload повторно валидируется по схеме этого типа. Изменение требует сети. Удаление несинхронизированной записи удаляет её из очереди и локального кэша. Удаление синхронизированной записи выполняется на сервере; каскадно удаляются метаданные вложений, затем соответствующие файлы удаляются из каталога attachments.",
     )
 
-    add_heading(doc, "3.6 Алгоритм формирования отчёта", 2)
+    add_heading(doc, "3.6 Алгоритмы формирования отчётов", 2)
     report_steps = [
-        "Клиент задаёт включительные даты from и to. При наличии связи вызывается /api/v1/reports/summary; без связи строится эквивалентная локальная сводка по кэшу.",
+        "Пользователь выбирает даты from и to. PWA запрашивает общую сводку через /api/v1/reports/summary. При отсутствии связи или ошибке запроса PWA строит сводку по сохранённым записям.",
         "Сервер преобразует начало каждой локальной даты в UTC согласно NEROOPS_TIMEZONE и выбирает записи полуинтервала [from 00:00; to+1 день 00:00).",
         "Сервис reports.py подсчитывает общее число записей и количества по типам.",
         "Для symptom суммируется payload.count по payload.category. Для числовых оценок собираются значения appetite, energy, mood, sleep, pain, quality и engagement; средние округляются до двух знаков.",
@@ -936,6 +982,18 @@ def build_document(output: Path) -> None:
     report_num_id = new_numbering_instance(doc, decimal_num_id)
     for step in report_steps:
         add_numbered(doc, step, report_num_id)
+
+    add_body(doc, "Для отчёта о здоровье PWA запрашивает /api/v1/reports/health с теми же датами. Сервер выполняет следующие действия.")
+    health_report_steps = [
+        "Выбирает записи за указанный период и непосредственно предшествующий период равной длины. Границы обоих периодов включительны и определяются по NEROOPS_TIMEZONE.",
+        "Считает день симптомным при наличии хотя бы одной записи симптома. Долю дней без записанных симптомов рассчитывает от всех календарных дней периода. Частоту рассчитывает как число записанных эпизодов, делённое на число дней периода и умноженное на семь.",
+        "Рассчитывает средние оценки, раздельно учитывая общую бодрость и бодрость на прогулке. Сравнивает долю дней без симптомов, частоту эпизодов и оценки, имеющиеся в обоих периодах. Абсолютное изменение равно текущему значению минус предыдущее. Относительное изменение равно абсолютному, делённому на модуль предыдущего значения. При нулевом знаменателе относительное изменение отсутствует.",
+        "Для записей выбранного периода относит каждый симптом максимум к одному ближайшему строго предшествующему кормлению в пределах 24 часов. Если такие кормления совпадают по времени, выбирает последнее по идентификатору. Группирует кормления по названию еды после удаления краевых пробелов и приведения регистра. Показывает группы с тремя и более кормлениями.",
+        "Для каждого вида еды возвращает число кормлений, долю кормлений с последующей записью симптома, число эпизодов по категориям и медианное время до записи симптома. Доля описывает временную ассоциацию. Причинную связь по ней установить нельзя.",
+    ]
+    health_report_num_id = new_numbering_instance(doc, decimal_num_id)
+    for step in health_report_steps:
+        add_numbered(doc, step, health_report_num_id)
 
     add_heading(doc, "3.7 Алгоритмы работы с файлами, экспортом и резервными копиями", 2)
     add_body(
@@ -1062,7 +1120,7 @@ def build_document(output: Path) -> None:
     )
     add_body(
         doc,
-        "По состоянию исходного репозитория на 03.08.2026 объём 64 отслеживаемых файлов составляет приблизительно 1,1 МиБ. Python-файлы backend, migrations и scripts занимают около 157,4 КиБ. Собранный frontend/dist после npm run build занимает около 263,5 КиБ. Значения не включают .venv, node_modules, Docker-слои и пользовательский каталог data; фактический установленный объём определяется версиями зависимостей и данными владельца.",
+        "Объём установленной программы складывается из серверного кода, сборки frontend/dist и зависимостей выбранного способа запуска. Пользовательские данные и резервные копии занимают дополнительное место. Их объём зависит от числа записей и размера вложений.",
     )
 
     add_heading(doc, "6 Входные данные", 1)
@@ -1132,7 +1190,7 @@ def build_document(output: Path) -> None:
         ["Вход", "Формат / допустимые значения", "Назначение"],
         [
             ["GET /entries", "type; from_date; to_date; limit 1–200; offset ≥ 0", "Фильтрация и постраничная выдача"],
-            ["GET /reports/summary", "from и to в YYYY-MM-DD; from ≤ to; диапазон ≤ 3660 дней", "Период агрегированного отчёта"],
+            ["GET /reports/summary и GET /reports/health", "from и to в YYYY-MM-DD; from ≤ to; разность to − from ≤ 3660 дней", "Даты общей сводки и отчёта о здоровье. Для отчёта о здоровье нужны представимые даты предыдущего периода и верхней границы запроса"],
             ["NEROOPS_DATA_DIR", "Путь, по умолчанию ./data", "Каталог БД и вложений"],
             ["NEROOPS_TIMEZONE", "IANA timezone, по умолчанию Europe/Moscow", "Календарные границы и локальная агрегация"],
             ["NEROOPS_CORS_\nORIGINS", "Список origin через запятую, по умолчанию http://localhost:5173", "Разрешённые источники в режиме разработки"],
@@ -1150,7 +1208,7 @@ def build_document(output: Path) -> None:
         [
             ["Сегодня", "Состояние связи и очереди; быстрые действия; число событий; минуты прогулок; число симптомов; последний вес; последние записи дня"],
             ["История", "Хронология по локальным датам, фильтр по типу, карточки с данными, вложениями и статусом синхронизации"],
-            ["Отчёты", "Период, общее число наблюдений, активность по дням, распределение по типам, средние оценки, последние значения веса"],
+            ["Отчёты", "Активность по дням, распределение по типам, средние оценки и вес. При доступном сервере также отображаются дни без записанных симптомов, частота эпизодов, изменения к предыдущему периоду и симптомы после кормлений"],
             ["Настройки", "Профиль животного, статус сохранения, ссылка на экспорт, версия и предупреждение о немедицинском назначении"],
         ],
         [2300, CONTENT_WIDTH_DXA - 2300],
@@ -1159,7 +1217,7 @@ def build_document(output: Path) -> None:
     add_heading(doc, "7.2 Выходные данные HTTP API", 2)
     add_body(
         doc,
-        "API возвращает JSON-модели PetRead, EntryRead, EntryPage, BootstrapResponse и SummaryResponse. Временные значения передаются в ISO 8601. Вложения возвращаются как FileResponse с исходным очищенным именем и MIME-типом. Операции удаления завершаются HTTP 204 без тела.",
+        "API возвращает JSON-модели PetRead, EntryRead, EntryPage, BootstrapResponse, SummaryResponse и HealthReportResponse. Последняя содержит comparison с метриками двух периодов и их изменениями, а также food_associations по выбранному периоду. Даты и время передаются в ISO 8601. Вложения возвращаются с очищенным исходным именем и MIME-типом. Операции удаления завершаются HTTP 204 без тела.",
     )
     add_body(
         doc,
@@ -1203,9 +1261,9 @@ def build_document(output: Path) -> None:
         "ГОСТ 19.106-78. Единая система программной документации. Требования к программным документам, выполненным печатным способом.",
         "README.md репозитория NeroOps — назначение, запуск, доступ, данные, резервное копирование и структура.",
         "pyproject.toml — версия Python, серверные зависимости и параметры пакета.",
-        "CONTRACTS.md — контракты экспериментальной аналитики здоровья и правила интеграции.",
+        "CONTRACTS.md — контракты аналитики здоровья HA-001–HA-005 и правила интеграции.",
         "backend/neroops/api.py, models.py, schemas.py, main.py, config.py, database.py — реализованное серверное поведение.",
-        "backend/neroops/services/reports.py и storage.py — агрегирование отчётов и хранение файлов.",
+        "backend/neroops/services/reports.py, health_analytics.py и storage.py — отчёты, аналитика здоровья и хранение файлов.",
         "frontend/src/App.tsx, api.ts, db.ts, entryConfig.ts, utils.ts — пользовательские сценарии, синхронизация и входные формы.",
         "scripts/backup.py и scripts/install_launch_agents.py — резервное копирование и службы macOS.",
     ]
@@ -1234,6 +1292,7 @@ def build_document(output: Path) -> None:
             ["DELETE", "/api/v1/attachments/{attachment_id}", "Удаление вложения"],
             ["GET", "/api/v1/dashboard/today", "Сводка текущего локального дня"],
             ["GET", "/api/v1/reports/summary", "Агрегированный отчёт за период"],
+            ["GET", "/api/v1/reports/health", "Метрики здоровья, сравнение с предыдущим периодом и ассоциации кормлений с симптомами"],
             ["GET", "/api/v1/export", "ZIP-экспорт всех пользовательских данных"],
         ],
         [1250, 4100, CONTENT_WIDTH_DXA - 5350],
@@ -1262,7 +1321,7 @@ def build_document(output: Path) -> None:
     add_body(doc, "Приложение справочное.")
     add_body(
         doc,
-        "На момент подготовки документа клиентская сборка TypeScript/Vite выполняется успешно; модульные тесты frontend проходят. Базовые серверные сценарии API, схемы и сводные отчёты покрыты тестами и проходят. В ветке health_analytics продолжается разработка расширенных метрик; поэтому они исключены из перечня эксплуатационных функций версии 0.1.0.",
+        "Клиентская сборка TypeScript/Vite выполняется успешно. Тесты Python проверяют API, модели данных, общую сводку и расчёт метрик здоровья. Тесты Playwright проверяют вывод отчёта, доступность базовой сводки при сбое и без связи, а также синхронизацию офлайн-записи. Интерпретация метрик на длительных наблюдениях требует отдельной проверки.",
     )
     add_note(
         doc,
@@ -1270,7 +1329,9 @@ def build_document(output: Path) -> None:
         "После подключения новых endpoint, изменения схем payload, способа хранения или процесса запуска настоящее описание следует обновить одновременно с пользовательской и эксплуатационной документацией.",
     )
 
-    # Avoid a trailing blank page and keep final section geometry consistent.
+    add_toc(doc, contents_end)
+
+    # Keep final section geometry consistent.
     for section_index, section in enumerate(doc.sections):
         configure_section(section, title_page=(section_index == 0))
         set_header_footer(section)

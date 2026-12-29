@@ -1,8 +1,19 @@
-const CACHE_NAME = "neroops-shell-v1";
-const APP_SHELL = ["/", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "neroops-shell-v2";
+const APP_SHELL = ["/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png"];
+
+async function cacheShell() {
+  // The initial load happens before the service worker controls the page.
+  const cache = await caches.open(CACHE_NAME);
+  const index = await fetch("/", { cache: "reload" });
+  if (!index.ok) throw new Error("Could not load the application shell");
+  const html = await index.clone().text();
+  const assets = Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g), (match) => match[1]);
+  await cache.addAll([...APP_SHELL, ...new Set(assets)]);
+  await cache.put("/", index);
+}
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
+  event.waitUntil(cacheShell());
   self.skipWaiting();
 });
 
@@ -10,23 +21,43 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))),
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith("neroops-shell-") && key !== CACHE_NAME).map((key) => caches.delete(key)))),
   );
   self.clients.claim();
 });
 
+async function loadShellResource(request) {
+  let response;
+  try {
+    response = await fetch(request);
+  } catch {
+    // An offline request has no HTTP response.
+  }
+  if (!response || response.status >= 500) {
+    const cached = await caches.match(request);
+    if (cached) return cached;
+    if (request.mode === "navigate") {
+      const index = await caches.match("/");
+      if (index) return index;
+    }
+    return response || Response.error();
+  }
+  if (response.ok) {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(request, response.clone());
+    } catch {
+      // Storage pressure must not prevent an online load.
+    }
+  }
+  return response;
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET" || new URL(request.url).pathname.startsWith("/api/")) return;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
 
-  event.respondWith(
-    fetch(request)
-      .then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        return response;
-      })
-      .catch(async () => (await caches.match(request)) || (await caches.match("/"))),
-  );
+  event.respondWith(loadShellResource(request));
 });
 

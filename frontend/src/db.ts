@@ -34,11 +34,24 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-export async function cacheEntries(entries: Entry[]): Promise<void> {
+export async function cacheEntries(entries: Entry[], deletedIds: string[] = []): Promise<void> {
   const db = await openDatabase();
-  const transaction = db.transaction(ENTRY_STORE, "readwrite");
+  const transaction = db.transaction([ENTRY_STORE, QUEUE_STORE], "readwrite");
   const store = transaction.objectStore(ENTRY_STORE);
-  for (const entry of entries) store.put({ ...entry, sync_status: "synced" });
+  const pending = transaction.objectStore(QUEUE_STORE).getAllKeys();
+  return new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+    pending.onsuccess = () => {
+      const queued = new Set(pending.result);
+      for (const id of deletedIds) {
+        if (!queued.has(id)) store.delete(id);
+      }
+      for (const entry of entries) {
+        if (!queued.has(entry.id)) store.put({ ...entry, sync_status: "synced" });
+      }
+    };
+  });
 }
 
 export async function cacheEntry(entry: Entry): Promise<void> {

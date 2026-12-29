@@ -86,4 +86,12 @@ test("keeps a failed entry across reload and synchronizes it once", async ({ pag
   await expect(page.getByText("Сохранено")).toBeVisible();
   expect(serverEntries).toHaveLength(1);
   expect(createRequests).toBeGreaterThanOrEqual(3);
+
+  // Another device deletes the entry while this browser still has it cached.
+  serverEntries.length = 0;
+  const refreshed = page.waitForResponse("**/api/v1/entries?*");
+  await page.reload();
+  await refreshed;
+  await page.getByRole("button", { name: "История" }).click();
+  await expect(page.getByText("Офлайн-наблюдение")).toHaveCount(0);
 });
