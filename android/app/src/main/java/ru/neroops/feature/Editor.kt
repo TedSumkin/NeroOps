@@ -225,6 +225,11 @@ fun EditEntry(
                 { dateTime = local.with(it).toInstant().toString() },
             )
             if (kinds.getValue(type).fields.any { it.required }) Hint("* Обязательные поля")
+            if (type == "training") {
+                ExerciseButton(p, model) { name ->
+                    values = values + ("commands" to appendExercise(values["commands"].orEmpty(), name))
+                }
+            }
             for (field in kinds.getValue(type).fields) {
                 FieldBox(field, values[field.key].orEmpty(), invalid == field.key) {
                     values = values + (field.key to it)

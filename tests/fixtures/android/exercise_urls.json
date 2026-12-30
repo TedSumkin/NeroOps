@@ -1,0 +1,17 @@
+{
+  "https://video.example/рядом#шаг-2": true,
+  "https://cdn-2.video.example:8443/watch?v=1&t=20": true,
+  "https://127.0.0.1/video%20one": true,
+  "https://123.example/%D0%A1": true,
+  "https://x.123abc/": false,
+  "https://0x7f000001/": false,
+  "https://example.org/%۱۲": false,
+  "https://0177.0.0.1/": false,
+  "https://127.1/": false,
+  "https://127.0.0.1.:8080/": false,
+  "https://video.example/path#x#y": false,
+  "https://video.example/path[1]": false,
+  "https://example.org:0/": false,
+  "https://user@video.example/": false,
+  "http://example.org/": false
+}
