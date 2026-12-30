@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     app_name: str = "NeroOps"
     data_dir: Path = Path("./data")
     timezone: str = "Europe/Moscow"
+    require_if_match: bool = False
     cors_origins: str = "http://localhost:5173"
 
     @property

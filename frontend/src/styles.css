@@ -342,6 +342,7 @@ section {
 
 .entry-footer {
   display: flex;
+  gap: 10px;
   align-items: center;
   justify-content: space-between;
   margin-top: 9px;
@@ -363,11 +364,13 @@ section {
 
 .entry-actions {
   display: flex;
+  flex-shrink: 0;
   gap: 12px;
 }
 
 .entry-actions button {
   border: 0;
+  min-height: 32px;
   padding: 0;
   color: #657169;
   background: none;
@@ -722,6 +725,33 @@ section {
   margin: 0 auto 13px;
   border-radius: 99px;
   background: rgba(29, 53, 43, 0.2);
+}
+
+.review-sheet {
+  margin: auto auto 0;
+  border: none;
+  color: var(--ink);
+}
+
+.review-sheet::backdrop {
+  background: rgba(10, 20, 15, 0.42);
+  backdrop-filter: blur(4px);
+}
+
+.review-variant {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px;
+  background: var(--paper);
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.review-variant h3,
+.review-variant p {
+  margin: 0 0 4px;
+  white-space: pre-wrap;
 }
 
 .sheet-header {

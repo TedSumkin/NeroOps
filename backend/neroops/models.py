@@ -45,6 +45,8 @@ class EntryType(StrEnum):
 
 class Pet(Base):
     __tablename__ = "pets"
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -60,6 +62,7 @@ class Pet(Base):
 
 class Entry(Base):
     __tablename__ = "entries"
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     pet_id: Mapped[str] = mapped_column(ForeignKey("pets.id", ondelete="CASCADE"), index=True)
@@ -91,3 +94,15 @@ class Attachment(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now, nullable=False)
 
     entry: Mapped[Entry] = relationship(back_populates="attachments")
+
+
+class Creation(Base):
+    """One immutable request identity per object, retained after its deletion."""
+
+    __tablename__ = "creations"
+
+    pet_id: Mapped[str] = mapped_column(ForeignKey("pets.id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    object_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    deleted: Mapped[bool] = mapped_column(default=False)

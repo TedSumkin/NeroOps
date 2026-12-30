@@ -1,4 +1,4 @@
-.PHONY: install dev build run test lint backup install-service uninstall-service docker
+.PHONY: install dev build run test lint backup install-service uninstall-service docker android-check android-integration apk
 
 install:
 	python3 -m venv .venv
@@ -36,3 +36,12 @@ COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then echo docker c
 
 docker:
 	$(COMPOSE) up --build
+
+android-check:
+	./scripts/android.sh check
+
+android-integration:
+	./scripts/android.sh integration
+
+apk:
+	./scripts/android.sh release

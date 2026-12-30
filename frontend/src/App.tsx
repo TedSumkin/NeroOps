@@ -17,8 +17,10 @@ import {
   getCachedEntries,
   getMeta,
   removeCachedEntry,
+  setMeta,
 } from "./db";
 import { entryDefinitions, entryOrder, type EntryField } from "./entryConfig";
+import { QueueReview } from "./QueueReview";
 import type { Entry, EntryType, HealthReport, Pet, QueuedFile, Summary, SyncStatus } from "./types";
 import {
   dateInput,
@@ -205,10 +207,12 @@ function EntryCard({
   entry,
   onDelete,
   onEdit,
+  onReview,
 }: {
   entry: Entry;
   onDelete?: (entry: Entry) => void;
   onEdit?: (entry: Entry) => void;
+  onReview?: (entry: Entry) => void;
 }) {
   const definition = entryDefinitions[entry.type];
   return (
@@ -241,6 +245,7 @@ function EntryCard({
         <div className="entry-footer">
           <span className={`sync-label ${entry.sync_status ?? "synced"}`}>
             {statusText(entry.sync_status)}
+            {entry.sync_error && <span role="alert"> · {entry.sync_error}</span>}
           </span>
           {(onEdit || onDelete) && (
             <span className="entry-actions">
@@ -249,7 +254,10 @@ function EntryCard({
                   Изменить
                 </button>
               )}
-              {onDelete && (
+              {entry.sync_review && onReview && (
+                <button type="button" onClick={() => onReview(entry)}>Сверить</button>
+              )}
+              {onDelete && !entry.sync_review && entry.sync_status !== "syncing" && (
                 <button className="danger-link" onClick={() => onDelete(entry)} type="button">
                   Удалить
                 </button>
@@ -336,14 +344,15 @@ function EntryForm({
     editing ? toLocalDateTimeInput(new Date(editing.occurred_at)) : toLocalDateTimeInput(),
   );
   const [note, setNote] = useState(editing?.note ?? "");
-  const [values, setValues] = useState<Record<string, string>>(() =>
+  const initialValues = useMemo<Record<string, string>>(() =>
     Object.fromEntries(
       Object.entries(editing?.payload ?? {}).map(([key, value]) => [
         key,
-        Array.isArray(value) ? value.join(", ") : String(value),
+        value == null ? "" : Array.isArray(value) ? value.join(", ") : String(value),
       ]),
-    ),
+    ), [editing],
   );
+  const [values, setValues] = useState(initialValues);
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -360,10 +369,17 @@ function EntryForm({
     setSaving(true);
     setError("");
     try {
-      const payload: Record<string, unknown> = {};
+      // Keep unedited server values intact, including nullable fields and
+      // Android training commands that may themselves contain commas.
+      const payload: Record<string, unknown> = { ...editing?.payload };
       for (const field of definition.fields) {
         const value = values[field.name];
-        if (!value) continue;
+        if (field.required && !value) throw new Error(`Заполните поле «${field.label}»`);
+        if (editing && value === initialValues[field.name]) continue;
+        if (!value) {
+          delete payload[field.name];
+          continue;
+        }
         if (field.name === "commands") {
           payload[field.name] = value.split(",").map((item) => item.trim()).filter(Boolean);
         } else if (field.kind === "number" || field.kind === "score") {
@@ -376,10 +392,12 @@ function EntryForm({
       if (editing) {
         if (!navigator.onLine) throw new Error("Редактирование сохранённой записи требует сети");
         const updated = await updateEntry(editing.id, {
-          occurred_at: new Date(occurredAt).toISOString(),
+          occurred_at: occurredAt === toLocalDateTimeInput(new Date(editing.occurred_at))
+            ? editing.occurred_at
+            : new Date(occurredAt).toISOString(),
           note: note || null,
           payload,
-        });
+        }, editing.version);
         await cacheEntry({ ...updated, sync_status: "synced" });
       } else {
         const entry: Entry = {
@@ -574,10 +592,12 @@ function HistoryView({
   entries,
   onDelete,
   onEdit,
+  onReview,
 }: {
   entries: Entry[];
   onDelete: (entry: Entry) => void;
   onEdit: (entry: Entry) => void;
+  onReview: (entry: Entry) => void;
 }) {
   const [filter, setFilter] = useState<EntryType | "all">("all");
   const filtered = filter === "all" ? entries : entries.filter((entry) => entry.type === filter);
@@ -612,7 +632,7 @@ function HistoryView({
           <h3>{formatDay(`${day}T12:00:00`)}</h3>
           <div className="entry-list">
             {dayEntries.map((entry) => (
-              <EntryCard entry={entry} key={entry.id} onDelete={onDelete} onEdit={onEdit} />
+              <EntryCard entry={entry} key={entry.id} onDelete={onDelete} onEdit={onEdit} onReview={onReview} />
             ))}
           </div>
         </section>
@@ -865,11 +885,13 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
         species: form.species,
         breed: form.breed,
         birth_date: form.birth_date,
-      });
+      }, form.version);
+      await setMeta("pet", updated);
+      setForm(updated);
       onPetUpdated(updated);
       setStatus("Сохранено");
-    } catch {
-      setStatus("Нужна связь с сервером");
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : "Нужна связь с сервером");
     }
   };
   return (
@@ -959,6 +981,7 @@ export default function App() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [formType, setFormType] = useState<EntryType>();
   const [editing, setEditing] = useState<Entry>();
+  const [review, setReview] = useState<Entry>();
   const [online, setOnline] = useState(navigator.onLine);
   const [syncTick, setSyncTick] = useState(0);
   const pendingCount = useMemo(
@@ -982,8 +1005,8 @@ export default function App() {
       return;
     }
     try {
-      await syncQueue(() => setSyncTick((value) => value + 1));
       const bootstrap = await fetchBootstrap();
+      await syncQueue(bootstrap, () => setSyncTick((value) => value + 1));
       await fetchAllEntries();
       setPet(bootstrap.pet);
       setOnline(true);
@@ -1033,6 +1056,7 @@ export default function App() {
   }, []);
 
   const closeForm = () => {
+    setReview(undefined);
     setFormType(undefined);
     setEditing(undefined);
   };
@@ -1052,7 +1076,13 @@ export default function App() {
         window.alert("Для удаления сохранённой записи нужна связь с сервером.");
         return;
       }
-      await deleteServerEntry(entry.id);
+      try {
+        await deleteServerEntry(entry.id, entry.version);
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : "Не удалось удалить запись");
+        await synchronize();
+        return;
+      }
       await removeCachedEntry(entry.id);
     }
     await loadLocal();
@@ -1075,6 +1105,7 @@ export default function App() {
         <HistoryView
           entries={entries}
           onDelete={removeEntry}
+          onReview={setReview}
           onEdit={(entry) => {
             setEditing(entry);
             setFormType(entry.type);
@@ -1087,6 +1118,7 @@ export default function App() {
         +
       </button>
       <Navigation active={tab} onChange={setTab} />
+      {review && <QueueReview entry={review} close={closeForm} saved={saved} />}
       {formType && (
         <EntryForm
           editing={editing}

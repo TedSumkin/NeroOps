@@ -14,7 +14,7 @@ export interface EntryField {
   required?: boolean;
   min?: number;
   max?: number;
-  step?: number;
+  step?: number | "any";
   placeholder?: string;
   options?: FieldOption[];
 }
@@ -44,7 +44,7 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
     color: "#d6823d",
     fields: [
       { name: "food", label: "Что ел", kind: "text", required: true, placeholder: "Сухой корм" },
-      { name: "amount", label: "Количество", kind: "number", min: 0, step: 0.1 },
+      { name: "amount", label: "Количество", kind: "number", min: Number.MIN_VALUE, step: "any" },
       {
         name: "unit",
         label: "Единица",
@@ -73,8 +73,9 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
         kind: "number",
         required: true,
         min: 1,
+        max: 1440,
       },
-      { name: "distance_km", label: "Расстояние, км", kind: "number", min: 0, step: 0.1 },
+      { name: "distance_km", label: "Расстояние, км", kind: "number", min: 0, step: "any" },
       score("energy", "Энергия"),
       score("quality", "Качество прогулки"),
     ],
@@ -99,12 +100,13 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
           { value: "pain", label: "Боль" },
           { value: "limping", label: "Хромота" },
           { value: "skin", label: "Кожа" },
+          { value: "ears", label: "Уши" },
           { value: "breathing", label: "Дыхание" },
           { value: "other", label: "Другое" },
         ],
       },
       score("severity", "Тяжесть", true),
-      { name: "count", label: "Количество эпизодов", kind: "number", min: 1 },
+      { name: "count", label: "Количество эпизодов", kind: "number", min: 1, max: 100 },
       { name: "body_area", label: "Область тела", kind: "text" },
       { name: "description", label: "Описание", kind: "text" },
     ],
@@ -134,6 +136,7 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
         kind: "number",
         required: true,
         min: 1,
+        max: 1440,
       },
       {
         name: "commands",
@@ -152,7 +155,7 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
     color: "#3d77a0",
     fields: [
       { name: "name", label: "Название", kind: "text", required: true },
-      { name: "dose", label: "Доза", kind: "number", required: true, min: 0, step: 0.01 },
+      { name: "dose", label: "Доза", kind: "number", required: true, min: Number.MIN_VALUE, step: "any" },
       {
         name: "unit",
         label: "Единица",
@@ -180,9 +183,9 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
         label: "Вес, кг",
         kind: "number",
         required: true,
-        min: 0,
+        min: Number.MIN_VALUE,
         max: 200,
-        step: 0.1,
+        step: "any",
       },
     ],
   },

@@ -6,19 +6,28 @@ import zipfile
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, BinaryIO
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy import func, select
-from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from neroops.config import Settings, get_settings
 from neroops.database import get_session
-from neroops.models import Attachment, Entry, EntryType, Pet
+from neroops.models import Attachment, Creation, Entry, EntryType, Pet
 from neroops.schemas import (
     AttachmentRead,
     BootstrapResponse,
@@ -31,19 +40,22 @@ from neroops.schemas import (
     PetRead,
     PetUpdate,
     SummaryResponse,
+    SyncCapabilities,
     validate_payload,
 )
+from neroops.services import sync
 from neroops.services.health_analytics import (
     build_health_period_metrics,
     compare_health_periods,
     find_food_symptom_associations,
 )
 from neroops.services.reports import build_summary
-from neroops.services.storage import InvalidUpload, save_upload
+from neroops.services.storage import InvalidUpload, save_upload_sync
 
 router = APIRouter(prefix="/api/v1")
 SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+IfMatch = Annotated[str | None, Header(alias="If-Match")]
 
 ENTRY_LABELS = {
     EntryType.feeding: "Кормление",
@@ -83,18 +95,24 @@ def health() -> dict[str, str]:
 
 
 @router.get("/bootstrap", response_model=BootstrapResponse)
-def bootstrap(session: SessionDep) -> BootstrapResponse:
+def bootstrap(session: SessionDep, settings: SettingsDep) -> BootstrapResponse:
+    sync.begin(session)
     pet = get_default_pet(session)
     recent = list(
         session.scalars(
             select(Entry)
             .options(selectinload(Entry.attachments))
             .where(Entry.pet_id == pet.id)
-            .order_by(Entry.occurred_at.desc())
+            .order_by(Entry.occurred_at.desc(), Entry.id)
             .limit(100)
         )
     )
     return BootstrapResponse(
+        timezone=settings.timezone,
+        revision=pet.revision,
+        capabilities=SyncCapabilities(
+            safe_retries=True, require_if_match=settings.require_if_match
+        ),
         pet=PetRead.model_validate(pet),
         entry_types=[
             CatalogItem(value=entry_type.value, label=ENTRY_LABELS[entry_type])
@@ -106,40 +124,61 @@ def bootstrap(session: SessionDep) -> BootstrapResponse:
 
 
 @router.patch("/pet", response_model=PetRead)
-def update_pet(payload: PetUpdate, session: SessionDep) -> Pet:
+def update_pet(
+    payload: PetUpdate,
+    session: SessionDep,
+    settings: SettingsDep,
+    response: Response,
+    if_match: IfMatch = None,
+) -> Pet:
+    sync.begin(session, write=True)
     pet = get_default_pet(session)
+    sync.check_version(pet, if_match, required=settings.require_if_match)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(pet, field, value)
+    if session.is_modified(pet):
+        pet.version += 1
+        pet.revision += 1
     session.commit()
-    session.refresh(pet)
+    response.headers["ETag"] = sync.etag(pet)
     return pet
 
 
 @router.post("/entries", response_model=EntryRead)
-def create_entry(payload: EntryCreate, session: SessionDep) -> Entry:
-    existing = session.get(Entry, str(payload.id))
-    if existing is not None:
-        return get_entry_or_404(session, existing.id)
-
+def create_entry(payload: EntryCreate, session: SessionDep, response: Response) -> Entry:
+    sync.begin(session, write=True)
     pet = session.get(Pet, str(payload.pet_id))
     if pet is None:
         raise HTTPException(status_code=404, detail="Pet not found")
 
-    # Two sync requests may pass the initial lookup before either one commits.
-    session.execute(
-        insert(Entry)
-        .values(
-            id=str(payload.id),
-            pet_id=str(payload.pet_id),
+    entry_id = str(payload.id)
+    existing = session.get(Entry, entry_id)
+    fingerprint = sync.entry_fingerprint(payload)
+    if sync.check_replay(
+        session,
+        pet.id,
+        "entry",
+        entry_id,
+        fingerprint,
+        sync.entry_fingerprint(existing) if existing else None,
+    ):
+        entry = get_entry_or_404(session, entry_id)
+    else:
+        entry = Entry(
+            id=entry_id,
+            pet_id=pet.id,
             type=payload.type,
             occurred_at=payload.occurred_at,
             note=payload.note,
             payload=payload.payload,
+            attachments=[],
         )
-        .on_conflict_do_nothing(index_elements=[Entry.id])
-    )
+        session.add(entry)
+        sync.remember(session, pet.id, "entry", entry_id, fingerprint)
+        pet.revision += 1
     session.commit()
-    return get_entry_or_404(session, str(payload.id))
+    response.headers["ETag"] = sync.etag(entry)
+    return entry
 
 
 @router.get("/entries", response_model=EntryPage)
@@ -152,6 +191,7 @@ def list_entries(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> EntryPage:
+    sync.begin(session)
     pet = get_default_pet(session)
     filters = [Entry.pet_id == pet.id]
     if entry_type:
@@ -175,6 +215,7 @@ def list_entries(
         )
     )
     return EntryPage(
+        revision=pet.revision,
         items=[EntryRead.model_validate(entry) for entry in entries],
         total=total,
         limit=limit,
@@ -183,20 +224,36 @@ def list_entries(
 
 
 @router.get("/entries/ids")
-def list_entry_ids(session: SessionDep) -> list[str]:
+def list_entry_ids(session: SessionDep, response: Response) -> list[str]:
     """Return a single-query snapshot for reconciling a paginated history."""
+    sync.begin(session)
     pet = get_default_pet(session)
+    response.headers["X-Diary-Revision"] = str(pet.revision)
     return list(session.scalars(select(Entry.id).where(Entry.pet_id == pet.id)))
 
 
 @router.get("/entries/{entry_id}", response_model=EntryRead)
-def read_entry(entry_id: str, session: SessionDep) -> Entry:
-    return get_entry_or_404(session, entry_id)
+def read_entry(entry_id: str, session: SessionDep, response: Response) -> Entry:
+    sync.begin(session)
+    entry = get_entry_or_404(session, entry_id)
+    response.headers["ETag"] = sync.etag(entry)
+    return entry
 
 
 @router.patch("/entries/{entry_id}", response_model=EntryRead)
-def update_entry(entry_id: str, payload: EntryUpdate, session: SessionDep) -> Entry:
+def update_entry(
+    entry_id: str,
+    payload: EntryUpdate,
+    session: SessionDep,
+    settings: SettingsDep,
+    response: Response,
+    if_match: IfMatch = None,
+) -> Entry:
+    sync.begin(session, write=True)
     entry = get_entry_or_404(session, entry_id)
+    sync.check_version(entry, if_match, required=settings.require_if_match)
+    if session.get(Creation, (entry.pet_id, "entry", entry.id)) is None:
+        sync.remember(session, entry.pet_id, "entry", entry.id, sync.entry_fingerprint(entry))
     changes = payload.model_dump(exclude_unset=True)
     if "occurred_at" in changes and changes["occurred_at"] is None:
         raise HTTPException(status_code=422, detail="occurred_at cannot be null")
@@ -207,13 +264,27 @@ def update_entry(entry_id: str, payload: EntryUpdate, session: SessionDep) -> En
             raise HTTPException(status_code=422, detail=error.errors()[0]["msg"]) from error
     for field, value in changes.items():
         setattr(entry, field, value)
+    entry.version += 1
+    entry.pet.revision += 1
     session.commit()
-    return get_entry_or_404(session, entry.id)
+    response.headers["ETag"] = sync.etag(entry)
+    return entry
 
 
 @router.delete("/entries/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_entry(entry_id: str, session: SessionDep, settings: SettingsDep) -> None:
+def delete_entry(
+    entry_id: str,
+    session: SessionDep,
+    settings: SettingsDep,
+    if_match: IfMatch = None,
+) -> None:
+    sync.begin(session, write=True)
     entry = get_entry_or_404(session, entry_id)
+    sync.check_version(entry, if_match, required=settings.require_if_match)
+    entry.pet.revision += 1
+    sync.mark_deleted(session, entry.pet_id, "entry", entry.id)
+    for attachment in entry.attachments:
+        sync.mark_deleted(session, entry.pet_id, "attachment", attachment.id)
     stored_names = [attachment.stored_name for attachment in entry.attachments]
     session.delete(entry)
     session.commit()
@@ -222,60 +293,76 @@ def delete_entry(entry_id: str, session: SessionDep, settings: SettingsDep) -> N
 
 
 @router.post("/entries/{entry_id}/attachments", response_model=AttachmentRead)
-async def create_attachment(
+def create_attachment(
     entry_id: str,
     session: SessionDep,
     settings: SettingsDep,
+    response: Response,
     file: Annotated[UploadFile, File()],
-    attachment_id: Annotated[str | None, Header(alias="X-Attachment-ID")] = None,
+    attachment_id: Annotated[UUID | None, Header(alias="X-Attachment-ID")] = None,
+    if_match: IfMatch = None,
 ) -> Attachment:
-    entry = get_entry_or_404(session, entry_id)
-    if attachment_id:
-        existing = session.get(Attachment, attachment_id)
-        if existing is not None:
-            if existing.entry_id != entry.id:
-                raise HTTPException(status_code=409, detail="Attachment ID already exists")
-            return existing
-    if len(entry.attachments) >= 5:
-        raise HTTPException(status_code=400, detail="An entry can have at most 5 attachments")
+    # FastAPI runs a synchronous route in a worker. Neither writing the
+    # upload nor waiting for SQLite's single writer should stall the API.
     try:
-        filename, stored_name, size, sha256 = await save_upload(file, settings.attachment_dir)
+        filename, stored_name, size, sha256 = save_upload_sync(file, settings.attachment_dir)
     except InvalidUpload as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
-    attachment = Attachment(
-        id=attachment_id,
-        entry_id=entry.id,
-        filename=filename,
-        stored_name=stored_name,
-        mime_type=file.content_type or "application/octet-stream",
-        size_bytes=size,
-        sha256=sha256,
-    )
+    # Stream first, then serialize only the metadata update. A retry must
+    # verify the received bytes even if its UUID is already in the database.
+    stored = False
     try:
-        session.add(attachment)
-        session.flush()
-        # SQLite serializes writes. Recheck under the write lock after streaming the file.
-        count = session.scalar(
-            select(func.count(Attachment.id)).where(Attachment.entry_id == entry_id)
+        sync.begin(session, write=True)
+        pet = get_default_pet(session)
+        fid = str(attachment_id or uuid4())
+        existing = session.get(Attachment, fid)
+        mime = file.content_type or "application/octet-stream"
+        fingerprint = sync.file_fingerprint(entry_id, sha256, filename, mime)
+        repeated = sync.check_replay(
+            session,
+            pet.id,
+            "attachment",
+            fid,
+            fingerprint,
+            sync.file_fingerprint(
+                existing.entry_id, existing.sha256, existing.filename, existing.mime_type
+            )
+            if existing
+            else None,
         )
-        if count is not None and count > 5:
+        entry = get_entry_or_404(session, entry_id)
+        if repeated and existing is not None:
+            response.headers["ETag"] = sync.etag(entry)
+            session.commit()
+            return existing
+
+        sync.check_version(entry, if_match, required=settings.require_if_match)
+        if len(entry.attachments) >= 5:
             raise HTTPException(status_code=400, detail="An entry can have at most 5 attachments")
+        attachment = Attachment(
+            id=fid,
+            entry_id=entry.id,
+            filename=filename,
+            stored_name=stored_name,
+            mime_type=mime,
+            size_bytes=size,
+            sha256=sha256,
+        )
+        session.add(attachment)
+        sync.remember(session, pet.id, "attachment", fid, fingerprint)
+        entry.version += 1
+        pet.revision += 1
         session.commit()
-    except Exception as error:
-        session.rollback()
-        (settings.attachment_dir / stored_name).unlink(missing_ok=True)
-        if isinstance(error, IntegrityError):
-            if attachment_id and (existing := session.get(Attachment, attachment_id)):
-                if existing.entry_id != entry_id:
-                    raise HTTPException(
-                        status_code=409, detail="Attachment ID already exists"
-                    ) from error
-                return existing
-            if session.get(Entry, entry_id) is None:
-                raise HTTPException(status_code=404, detail="Entry not found") from error
-        raise
-    return attachment
+        stored = True
+        response.headers["ETag"] = sync.etag(entry)
+        return attachment
+    finally:
+        if not stored:
+            # Release the writer before the framework handles a rejected
+            # replay and before touching the discarded file on disk.
+            session.rollback()
+            (settings.attachment_dir / stored_name).unlink(missing_ok=True)
 
 
 @router.get("/attachments/{attachment_id}")
@@ -290,10 +377,23 @@ def read_attachment(attachment_id: str, session: SessionDep, settings: SettingsD
 
 
 @router.delete("/attachments/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_attachment(attachment_id: str, session: SessionDep, settings: SettingsDep) -> None:
+def delete_attachment(
+    attachment_id: str,
+    session: SessionDep,
+    settings: SettingsDep,
+    response: Response,
+    if_match: IfMatch = None,
+) -> None:
+    sync.begin(session, write=True)
     attachment = session.get(Attachment, attachment_id)
     if attachment is None:
         raise HTTPException(status_code=404, detail="Attachment not found")
+    entry = attachment.entry
+    sync.check_version(entry, if_match, required=settings.require_if_match)
+    sync.mark_deleted(session, entry.pet_id, "attachment", attachment.id)
+    entry.version += 1
+    entry.pet.revision += 1
+    response.headers["ETag"] = sync.etag(entry)
     stored_name = attachment.stored_name
     session.delete(attachment)
     session.commit()

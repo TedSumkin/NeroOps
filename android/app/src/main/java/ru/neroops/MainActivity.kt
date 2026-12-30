@@ -1,0 +1,183 @@
+package ru.neroops
+
+import android.app.Application
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import ru.neroops.data.local.*
+import ru.neroops.data.remote.*
+import ru.neroops.data.sync.SyncWork
+import ru.neroops.feature.*
+
+class NeroApp : Application() {
+    val store by lazy { Store(DiaryDb.open(this)) }
+    val files by lazy { PrivateFiles(filesDir.resolve("pending")) }
+    private val startup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val ready by lazy {
+        startup.async {
+            files.cleanup(store.dao.files())
+            cacheDir.resolve("exports").deleteRecursively()
+            cacheDir.resolve("open").deleteRecursively()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ready.start()
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    private val model by viewModels<DiaryViewModel>()
+
+    override fun onStart() {
+        super.onStart()
+        model.refresh()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            NeroTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    val screen by model.state.collectAsStateWithLifecycle()
+                    val auth by model.login.collectAsStateWithLifecycle()
+                    val profile = screen.profile
+                    when {
+                        screen.loading ->
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
+                        profile == null || auth.show ->
+                            LoginScreen(
+                                profile,
+                                screen.pending + screen.others,
+                                auth.busy,
+                                auth.error,
+                                if (profile == null) null else model::stay,
+                                model::connect,
+                            )
+                        else -> key(profile.session) { DiaryScreen(profile, screen, model) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data class LoginState(
+    val show: Boolean = false,
+    val busy: Boolean = false,
+    val error: String? = null,
+)
+
+data class DiaryState(
+    val loading: Boolean = false,
+    val profile: Profile? = null,
+    val entries: List<Entry> = emptyList(),
+    val operations: List<Operation> = emptyList(),
+    val files: List<PendingFile> = emptyList(),
+    val others: Int = 0,
+) {
+    val pending: Int
+        get() = operations.distinctBy { it.target }.size
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DiaryViewModel(application: Application) : DiaryActions(application) {
+    val login = MutableStateFlow(LoginState())
+    val state =
+        dao.watchActive()
+            .flatMapLatest { p ->
+                if (p == null) dao.watchOtherPending("").map { count -> DiaryState(others = count) }
+                else
+                    combine(
+                        dao.watchEntries(p.id),
+                        dao.watchOps(p.id),
+                        dao.watchFiles(p.id),
+                        dao.watchOtherPending(p.id),
+                    ) { rows, ops, files, others ->
+                        DiaryState(false, p, rows.map { it.entry() }, ops, files, others)
+                    }
+            }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, DiaryState(loading = true))
+
+    fun stay() {
+        login.value = LoginState()
+    }
+
+    fun signOut(p: Profile) =
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                // Invalidate the session first so a delayed response cannot
+                // resurrect credentials or mark the next session's work as sent.
+                store.update(p) {
+                    it.copy(active = false, secret = null, halted = true, session = freshId())
+                }
+                SyncWork.pause(app, p.id)
+                Vault.forget(p.id)
+            } catch (_: StaleSession) {
+                return@launch
+            } catch (_: Exception) {
+                login.value =
+                    LoginState(
+                        show = true,
+                        error = "Выход не завершён. Проверьте хранилище устройства.",
+                    )
+            }
+        }
+
+    fun refresh() =
+        viewModelScope.launch(Dispatchers.IO) {
+            app.ready.await()
+            dao.active()?.takeUnless { it.halted }?.let { SyncWork.enqueue(app, it.id) }
+        }
+
+    fun connect(address: String, username: String, password: String) {
+        if (login.value.busy) return
+        login.value = LoginState(true, true)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val api =
+                    try {
+                        service(address, username, password)
+                    } catch (_: IllegalArgumentException) {
+                        throw ApiProblem(
+                            Action.CORRECT,
+                            "Нужен адрес вида https://адрес:8443 и логин без двоеточия.",
+                        )
+                    }
+                val diary = api.connect()
+                val id = profileKey(address, username, diary.pet.id)
+                val secret =
+                    try {
+                        Vault.seal(id, password)
+                    } catch (_: java.security.GeneralSecurityException) {
+                        Vault.forget(id)
+                        Vault.seal(id, password)
+                    }
+                val profile = Profile.from(address, username, secret, diary)
+                dao.active()?.let { SyncWork.pause(app, it.id) }
+                store.activate(profile, diary)
+                SyncWork.enqueue(app, profile.id)
+                state.first { it.profile?.session == profile.session }
+                stay()
+            } catch (error: Exception) {
+                login.value = LoginState(show = true, error = failure(error).message)
+            }
+        }
+    }
+}
