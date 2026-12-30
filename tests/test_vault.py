@@ -243,3 +243,10 @@ def test_recovery_to_an_accounts_only_volume(vault):
     (vault.MOUNT / "scratch").mkdir()
     (vault.MOUNT / "data/accounts.sqlite3").write_bytes(b"fixture")
     vault.check()
+
+
+def test_backup_runtime_does_not_traverse_root_only_compose_directory():
+    unit = (ROOT / "deploy/neroops-backup.service").read_text()
+    assert "WorkingDirectory=/opt/neroops-backup\n" in unit
+    assert "ExecStart=/opt/neroops-backup/.venv/bin/python -I /opt/neroops-backup/backup.py" in unit
+    assert "/opt/neroops/" not in unit
