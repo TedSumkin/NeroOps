@@ -45,14 +45,16 @@ data class Dose(
 }
 
 @Composable
-private fun ReminderForm(item: Reminder, close: () -> Unit, save: (Reminder) -> Unit) {
+private fun ReminderForm(item: Reminder, close: () -> Unit, save: suspend (Reminder) -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
     val initial = LocalDateTime.parse(item.start)
     var title by remember { mutableStateOf(if (item.id.isEmpty()) "" else item.name) }
     var start by remember { mutableStateOf(initial) }
     var daily by remember { mutableStateOf(item.daily) }
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
-        onDismissRequest = close,
+        onDismissRequest = { if (!saving) close() },
         title = { Text(if (item.id.isEmpty()) "Новое напоминание" else "Изменить напоминание") },
         text = {
             Column(
@@ -79,18 +81,32 @@ private fun ReminderForm(item: Reminder, close: () -> Unit, save: (Reminder) -> 
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    try {
-                        save(item.edited(title, start.toString(), daily))
+                enabled = !saving,
+                onClick = submit@{
+                    // A second click can arrive before Compose disables this button.
+                    if (saving) return@submit
+                    val updated = try {
+                        item.edited(title, start.toString(), daily)
                     } catch (invalid: IllegalArgumentException) {
                         error = invalid.message
+                        return@submit
                     }
-                }
+                    saving = true
+                    scope.launch {
+                        if (save(updated)) close()
+                        else {
+                            saving = false
+                            error = "Не удалось сохранить напоминание. Попробуйте ещё раз."
+                        }
+                    }
+                },
             ) {
                 Text("Сохранить напоминание")
             }
         },
-        dismissButton = { TextButton(onClick = close) { Text("Отмена") } },
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = close) { Text("Отмена") }
+        },
     )
 }
 
@@ -218,20 +234,18 @@ fun MedicationReminders(p: Profile, record: (Dose) -> Unit) {
     }
     draft?.let { original ->
         ReminderForm(original, { draft = null }) { saved ->
-            scope.launch {
-                sync { list ->
-                    // Keep a delivery that may have happened while the editor was open.
-                    if (original.id.isEmpty()) list + saved
-                    else list.map { row ->
-                        when {
-                            row.id != original.id -> row
-                            row.id == saved.id -> row.copy(name = saved.name)
-                            else -> saved.copy(enabled = row.enabled)
-                        }
+            sync { list ->
+                // Keep a delivery that may have happened while the editor was open.
+                if (original.id.isEmpty()) list + saved
+                else list.map { row ->
+                    when {
+                        row.id != original.id -> row
+                        row.id == saved.id -> row.copy(name = saved.name)
+                        else -> saved.copy(enabled = row.enabled)
                     }
                 }
-                if (!error) draft = null
             }
+            !error
         }
     }
     deleting?.let { remove ->
