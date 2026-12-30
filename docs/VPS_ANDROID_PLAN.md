@@ -149,6 +149,9 @@ iPhone / браузер (PWA, IndexedDB)    Android (Kotlin, Room)
 
 ## 5. Реализовать Android-клиент
 
+Этапы разработки, проверки по TDD и порядок подписи вынесены в
+[план выпуска APK](ANDROID_APK_PLAN.md).
+
 Предлагаемый стек в каталоге `android/` — Kotlin, Jetpack Compose, ViewModel,
 Room, WorkManager, Retrofit и OkHttp. Экраны читают данные из Room. Сетевой
 слой обновляет локальные таблицы. Сервер остаётся источником подтверждённых
