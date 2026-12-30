@@ -78,11 +78,41 @@ if (phase === "all" || phase === "browser") {
     }
     await expect(rows.filter({ hasText: "Chrome · " })).toHaveCount(9);
     console.log("All 9 browser forms returned the same normalized payloads as FastAPI and Kotlin.");
+
+    // Exercise both orders of a concurrent edit through the real server.
+    const visit = rows.filter({ hasText: "Android · vet_visit" });
+    const dialog = page.getByRole("dialog");
+    const editVisit = async (note) => {
+      await visit.getByRole("button", { name: "Изменить" }).click();
+      await expect(dialog.getByLabel("Диагноз")).toHaveValue("");
+      await dialog.locator("textarea").fill(note);
+    };
+    const saveVisit = async (version, status) => {
+      const [result] = await Promise.all([
+        page.waitForResponse((r) => r.url().startsWith(origin + "/api/v1/entries/") && r.request().method() === "PATCH"),
+        dialog.getByRole("button", { name: "Сохранить изменения" }).click(),
+      ]);
+      expect(result.request().headers()["if-match"]).toBe('"' + version + '"');
+      expect(result.status()).toBe(status);
+    };
+    const draft = "Chrome · несохранённая правка";
+    await editVisit(draft);
+    android("compete");
+    await saveVisit(1, 412);
+    await expect(dialog.locator("textarea")).toHaveValue(draft);
+    await expect(dialog).toContainText("обновите дневник");
+    await dialog.getByRole("button", { name: "Закрыть" }).click();
+    await page.getByRole("button", { name: "На связи" }).click();
+    await expect(visit).toContainText("Android · vet_visit · 2");
+    await editVisit("Android · vet_visit · 3");
+    await saveVisit(2, 200);
+    await expect(visit).toContainText("Android · vet_visit · 3");
+    console.log("Chrome retained its draft after 412, then edited the reviewed Android version.");
   } finally {
     await browser.close();
   }
 }
 if (phase === "all" || phase === "finish") {
   android("finish");
-  console.log("Android read both sets from Room after reconciliation and verified all 18 payloads.");
+  console.log("Android retained both variants after a stale edit, accepted Chrome's version and verified all 18 payloads in Room.");
 }

@@ -5,10 +5,12 @@ function conditional(version?: number): Record<string, string> {
   return version == null ? {} : { "If-Match": `"${version}"` };
 }
 
+class SyncConflict extends Error {}
+
 async function checkResponse(response: Response) {
   if (response.ok) return;
   if ([409, 410, 412, 428].includes(response.status)) {
-    throw new Error("Данные изменились или устарели. Сохраните свой вариант, обновите дневник и сверьте изменения.");
+    throw new SyncConflict("Данные изменились или устарели. Сохраните свой вариант, обновите дневник и сверьте изменения.");
   }
   if ([401, 403].includes(response.status)) throw new Error("Проверьте доступ и войдите заново.");
   const body = await response.json().catch(() => ({ detail: response.statusText }));
@@ -154,12 +156,47 @@ export async function uploadAttachment(
   if (version != null) throw new Error("Нет версии вложения. Обновите дневник.");
 }
 
-export async function syncQueue(onChange?: () => void): Promise<void> {
+function pauseReason(bootstrap: Bootstrap, item: QueueItem): string | undefined {
+  if (bootstrap.pet.id !== item.entry.pet_id) return "Откройте исходный дневник для отправки записи.";
+  if (bootstrap.capabilities?.safe_retries !== true) return "Обновите сервер. Запись осталась на устройстве.";
+}
+
+export async function serverVersion(item: QueueItem): Promise<Entry | null> {
+  const bootstrap = await request<Bootstrap>("/bootstrap", { cache: "no-store" });
+  const pause = pauseReason(bootstrap, item);
+  if (pause) throw new Error(pause);
+  const response = await fetch(`/api/v1/entries/${encodeURIComponent(item.id)}`, { cache: "no-store" });
+  if (response.status === 404) return null;
+  await checkResponse(response);
+  const entry: Entry = await response.json();
+  if (entry.id !== item.id || entry.pet_id !== item.entry.pet_id)
+    throw new Error("Проверьте, что открыт нужный дневник.");
+  return entry;
+}
+
+export async function syncQueue(bootstrap: Bootstrap, onChange?: () => void): Promise<void> {
   if (!navigator.onLine) return;
   const queue = await getQueue();
   for (const item of queue) {
-    const syncing: QueueItem = { ...item, status: "syncing", error: undefined };
-    await updateQueue(syncing);
+    if (item.reviewId) continue;
+    const pause = pauseReason(bootstrap, item);
+    if (pause) {
+      await updateQueue({ ...item, error: pause });
+      onChange?.();
+      continue;
+    }
+    // Deletions before the migration have no tombstone. A new server
+    // cannot tell a lost response on the old API from a deleted record.
+    if (item.status !== "pending" && !item.safeAttempt) {
+      await updateQueue({
+        ...item, status: "failed", reviewId: crypto.randomUUID(),
+        error: "Результат отправки до обновления неизвестен. Сверьте запись.",
+      });
+      onChange?.();
+      continue;
+    }
+    const syncing: QueueItem = { ...item, status: "syncing", error: undefined, safeAttempt: true };
+    if (!await updateQueue(syncing)) continue;
     onChange?.();
     try {
       let serverEntry = await createEntry(item.entry);
@@ -173,8 +210,9 @@ export async function syncQueue(onChange?: () => void): Promise<void> {
       await completeQueueItem(item.id, serverEntry);
     } catch (error) {
       await updateQueue({
-        ...item,
+        ...syncing,
         status: "failed",
+        reviewId: error instanceof SyncConflict ? crypto.randomUUID() : undefined,
         error: error instanceof Error ? error.message : "Ошибка синхронизации",
       });
     }

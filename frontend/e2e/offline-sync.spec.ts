@@ -20,6 +20,7 @@ test("keeps a failed entry across reload and synchronizes it once", async ({ pag
       await route.fulfill({
         json: {
           pet,
+          capabilities: { safe_retries: true, require_if_match: true },
           entry_types: [],
           recent_entries: serverEntries,
           server_time: new Date().toISOString(),

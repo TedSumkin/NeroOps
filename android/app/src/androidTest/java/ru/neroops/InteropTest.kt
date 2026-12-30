@@ -34,12 +34,52 @@ class InteropTest {
         val engine = SyncEngine(store, app.files)
         store.activate(profile, bootstrap)
         try {
-            if (mode != "finish") {
+            if (mode == "compete") {
+                // Chrome still has the original editor open. Commit a real
+                // second version on the phone before the browser sends PATCH.
+                engine.run(profile, api)
+                val before =
+                    store.dao
+                        .entries(p)
+                        .map { it.entry() }
+                        .single { it.note == "Android · vet_visit" }
+                assertEquals(1L, before.version)
+                store.change(p, before.copy(note = "Android · vet_visit · 2"), Change.EDIT)
+                engine.run(profile, api)
+                assertEquals(0, store.dao.pendingCount(p))
+                assertEquals(2L, store.dao.row(p, before.id)!!.entry().version)
+                return@runBlocking
+            }
+            if (mode == "finish") {
+                // Chrome has now saved version 3 while Room still has 2.
+                // The stale local edit must remain available alongside the server variant.
+                val before =
+                    store.dao
+                        .entries(p)
+                        .map { it.entry() }
+                        .single { it.note == "Android · vet_visit · 2" }
+                val draft = before.copy(note = "Android · несохранённая правка")
+                store.change(p, draft, Change.EDIT)
+                engine.run(profile, api)
+                val conflict = store.dao.operations(p).single()
+                assertEquals(Phase.CONFLICT, conflict.phase)
+                assertEquals(draft, store.dao.row(p, before.id)!!.entry())
+                val server = wire.decodeFromString<Entry>(requireNotNull(conflict.remote))
+                assertEquals(before.id, server.id)
+                assertEquals(3L, server.version)
+                assertEquals("Android · vet_visit · 3", server.note)
+                assertEquals(before.instant, server.instant)
+                assertEquals(before.payload, server.payload)
+                store.resolve(profile, conflict, server)
+            } else {
                 for ((index, fixture) in sample.recent_entries.withIndex()) {
                     val type = fixture.type
                     val fields = formValues(type, fixture.payload)
                     val time =
-                        Instant.now().truncatedTo(ChronoUnit.MINUTES).minusSeconds(index * 1200L)
+                        Instant.now()
+                            .truncatedTo(ChronoUnit.MINUTES)
+                            .minusSeconds(index * 1200L)
+                            .plusMillis(31123)
                     val draft =
                         Entry(
                             freshId(),
@@ -74,7 +114,7 @@ class InteropTest {
                 }
             }
         } finally {
-            if (mode != "start") {
+            if (mode != "start" && mode != "compete") {
                 store.dao.pauseAll()
                 Vault.forget(p)
             }

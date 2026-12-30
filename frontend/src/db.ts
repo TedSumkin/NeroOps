@@ -81,8 +81,21 @@ function committed(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-export function enqueue(item: QueueItem): Promise<void> {
-  return updateQueue(item);
+function putQueueItem(transaction: IDBTransaction, item: QueueItem): void {
+  transaction.objectStore(QUEUE_STORE).put(item);
+  transaction.objectStore(ENTRY_STORE).put({
+    ...item.entry,
+    sync_status: item.status,
+    sync_error: item.error,
+    sync_review: item.reviewId,
+  });
+}
+
+export async function enqueue(item: QueueItem): Promise<void> {
+  const db = await openDatabase();
+  const transaction = db.transaction([QUEUE_STORE, ENTRY_STORE], "readwrite");
+  putQueueItem(transaction, item);
+  return committed(transaction);
 }
 
 export async function getQueue(): Promise<QueueItem[]> {
@@ -90,11 +103,52 @@ export async function getQueue(): Promise<QueueItem[]> {
   return requestResult(db.transaction(QUEUE_STORE, "readonly").objectStore(QUEUE_STORE).getAll());
 }
 
-export async function updateQueue(item: QueueItem): Promise<void> {
+export async function queuedEntry(id: string): Promise<QueueItem | undefined> {
+  const db = await openDatabase();
+  return requestResult(db.transaction(QUEUE_STORE).objectStore(QUEUE_STORE).get(id));
+}
+
+export async function updateQueue(item: QueueItem): Promise<boolean> {
   const db = await openDatabase();
   const transaction = db.transaction([QUEUE_STORE, ENTRY_STORE], "readwrite");
-  transaction.objectStore(QUEUE_STORE).put(item);
-  transaction.objectStore(ENTRY_STORE).put({ ...item.entry, sync_status: item.status, sync_error: item.error });
+  let updated = false;
+  const current = transaction.objectStore(QUEUE_STORE).get(item.id);
+  current.onsuccess = () => {
+    // A snapshot taken at the start of a sync must not recreate a draft
+    // the owner has since discarded or put under manual review.
+    if (!current.result || current.result.reviewId) return;
+    putQueueItem(transaction, item);
+    updated = true;
+  };
+  await committed(transaction);
+  return updated;
+}
+
+export async function resolveReview(item: QueueItem, server: Entry | null, makeCopy: boolean) {
+  if (!item.reviewId || (server && (server.id !== item.id || server.pet_id !== item.entry.pet_id)))
+    throw new Error("Проверьте, что открыт нужный дневник.");
+  const db = await openDatabase();
+  const transaction = db.transaction([QUEUE_STORE, ENTRY_STORE], "readwrite");
+  const queue = transaction.objectStore(QUEUE_STORE);
+  const entries = transaction.objectStore(ENTRY_STORE);
+  const current = queue.get(item.id);
+  current.onsuccess = () => {
+    if (current.result?.reviewId !== item.reviewId) {
+      transaction.abort();
+      return;
+    }
+    queue.delete(item.id);
+    if (server) entries.put({ ...server, sync_status: "synced" });
+    else entries.delete(item.id);
+    if (!makeCopy) return;
+    const { pet_id, type, occurred_at, note, payload } = item.entry;
+    const id = crypto.randomUUID();
+    putQueueItem(transaction, {
+      id, status: "pending",
+      entry: { id, pet_id, type, occurred_at, note, payload, attachments: [] },
+      files: item.files.map((file) => ({ ...file, id: crypto.randomUUID() })),
+    });
+  };
   return committed(transaction);
 }
 

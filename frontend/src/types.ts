@@ -43,6 +43,7 @@ export interface Entry {
   attachments: Attachment[];
   sync_status?: SyncStatus;
   sync_error?: string;
+  sync_review?: string;
 }
 
 export interface QueuedFile {
@@ -58,6 +59,8 @@ export interface QueueItem {
   files: QueuedFile[];
   status: SyncStatus;
   error?: string;
+  safeAttempt?: boolean;
+  reviewId?: string;
 }
 
 export interface Bootstrap {
