@@ -43,14 +43,30 @@ fun exerciseDraft(pet: String, title: String, links: String): ExerciseDraft =
     ExerciseDraft(pet, title.trim(), links.lines().map { it.trim() }.filter { it.isNotEmpty() })
         .validate()
 
+// Enforce the same ASCII DNS or canonical dotted IPv4 spelling as the web client.
+// For example, a browser treats 0177.0.0.1 as octal and 0x7f000001 as hexadecimal.
+private fun supportedHost(host: String): Boolean {
+    val labels = host.lowercase().split('.')
+    if (labels.last().all { it in '0'..'9' }) {
+        return labels.size == 4 && labels.all {
+            val octet = it.toIntOrNull()
+            octet != null && octet in 0..255 && octet.toString() == it
+        }
+    }
+    return labels.last().first() in 'a'..'z' && labels.all {
+        it.length in 1..63 && !it.startsWith("-") && !it.endsWith("-") && !it.startsWith("xn--")
+    }
+}
+
 fun videoHost(value: String): String? {
     val url = runCatching { URI.create(value) }.getOrNull() ?: return null
     if (
         !url.scheme.equals("https", true) ||
             url.host == null ||
             url.rawUserInfo != null ||
-            !url.rawAuthority.matches(Regex("[A-Za-z0-9.-]+(:[0-9]+)?")) ||
-            url.host.endsWith(".") ||
+            !url.rawAuthority.matches(Regex("[A-Za-z0-9.-]+(:[0-9]{1,5})?")) ||
+            !supportedHost(url.host) ||
+            value.contains(Regex("[\\p{C}\\p{Z}]|%(?![A-Fa-f0-9]{2})")) ||
             (url.port != -1 && url.port !in 1..65535) ||
             value.codePointCount(0, value.length) > 2048
     )

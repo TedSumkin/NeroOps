@@ -30,8 +30,12 @@ def supported_host(host: str) -> bool:
             return str(IPv4Address(host)) == host
         except ValueError:
             return False
-    return all(
-        1 <= len(label) <= 63 and not label.startswith("-") and not label.endswith("-")
+    # URI on Android requires a letter at the start of a DNS suffix. Restrict
+    # the catalogue to plain ASCII DNS labels to avoid platform IDNA rewrites.
+    return bool(re.match(r"[a-z]", labels[-1])) and all(
+        1 <= len(label) <= 63
+        and not label.startswith(("-", "xn--"))
+        and not label.endswith("-")
         for label in labels
     )
 
@@ -65,13 +69,13 @@ class ExerciseDraft(BaseModel):
                 or parsed.username is not None
                 or parsed.port == 0
                 or parsed.netloc.endswith(":")
-                or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?", parsed.netloc)
+                or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?", parsed.netloc)
                 or not supported_host(parsed.hostname)
                 or "[" in parsed.path
                 or "]" in parsed.path
                 or "#" in parsed.fragment
                 or not value.isprintable()
-                or re.search(r'[\s\\<>"{}|^\x60]|%(?![\da-fA-F]{2})', value)
+                or re.search(r'[\s\\<>"{}|^\x60]|%(?![0-9a-fA-F]{2})', value)
             ):
                 raise ValueError("Expected an HTTPS video URL")
         return values
