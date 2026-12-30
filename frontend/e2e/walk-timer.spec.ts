@@ -1,8 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function mockDiary(page: Page) {
+import type { Entry } from "../src/types";
+
+type Creation = Pick<Entry, "id" | "pet_id" | "type" | "occurred_at" | "note" | "payload">;
+
+async function mockDiary(page: Page, { dropFirstReply = false } = {}) {
   const pet = { id: "040e5edf-304c-45a8-b69d-250411c76713", name: "Неро", species: "dog" };
-  const entries: any[] = [];
+  const entries: Entry[] = [];
+  const attempts: Creation[] = [];
   let offline = false;
   await page.context().route("**/api/v1/**", async (route) => {
     if (offline) return route.abort("connectionrefused");
@@ -13,9 +18,12 @@ async function mockDiary(page: Page) {
       pet, capabilities: { safe_retries: true, require_if_match: true },
       recent_entries: entries, entry_types: [],
     } });
-    if (request.method() === "POST") {
-      const entry = { ...request.postDataJSON(), version: 1, attachments: [] };
+    if (path.endsWith("/entries") && request.method() === "POST") {
+      const body: Creation = request.postDataJSON();
+      attempts.push(body);
+      const entry = { ...body, version: 1, attachments: [] };
       entries.push(entry);
+      if (dropFirstReply && attempts.length === 1) return route.abort("connectionreset");
       return route.fulfill({ json: entry });
     }
     if (request.method() === "PATCH") {
@@ -26,7 +34,7 @@ async function mockDiary(page: Page) {
   });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Неро", exact: true })).toBeVisible();
-  return { entries, offline(value: boolean) { offline = value; } };
+  return { entries, attempts, offline(value: boolean) { offline = value; } };
 }
 
 const start = "Начать прогулку";
@@ -71,6 +79,32 @@ test("walk survives offline restarts, retains a frozen stop time and syncs edite
   await button(page, "Сохранить изменения").click();
   await expect(page.getByText(/4 мин/)).toBeVisible();
   expect(diary.entries[0].payload).toMatchObject({ duration_minutes: 4, ended_at: ended });
+});
+
+test("a lost create reply retries the same walk and leaves one entry", async ({ page }) => {
+  const diary = await mockDiary(page, { dropFirstReply: true });
+  await button(page, start).click();
+  await button(page, stop).click();
+  await page.getByLabel(minutes).fill("17");
+  await button(page, save).click();
+  await page.getByRole("button", { name: /История/ }).click();
+  await expect(page.getByText("Не отправлено")).toBeVisible();
+  await expect(button(page, "1 в очереди")).toBeVisible();
+  expect(diary.attempts).toHaveLength(1);
+  expect(diary.entries).toHaveLength(1);
+  const original = diary.attempts[0];
+  expect(original).toMatchObject({
+    id: expect.any(String), type: "walk", payload: { duration_minutes: 17, ended_at: expect.any(String) },
+  });
+
+  await page.reload();
+  await page.getByRole("button", { name: /История/ }).click();
+  await expect(page.getByText("Сохранено", { exact: true })).toBeVisible();
+  expect(diary.attempts).toEqual([original, original]);
+  expect(diary.entries).toHaveLength(1);
+  expect(diary.entries[0]).toMatchObject(original);
+  await expect(page.locator(".entry-card")).toHaveCount(1);
+  await expect(button(page, "1 в очереди")).toHaveCount(0);
 });
 
 test("a second tab cannot duplicate a walk and cancel leaves no entry", async ({ page }) => {
