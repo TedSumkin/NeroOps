@@ -1,12 +1,15 @@
 """Contracts shared by Android, the installed PWA and the SQLite API."""
 
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from neroops.config import Settings, get_settings
+from neroops.database import engine
 from neroops.main import app
+from sqlalchemy import event
 
 API = "/api/v1"
 ENTRIES = f"{API}/entries"
@@ -109,6 +112,51 @@ def test_file_replay_precedes_version_check_and_cannot_resurrect(client, body):
     assert client.get(url).json()["version"] == 3
     assert upload(client, url, fid, b"first", '"3"').status_code == 410
     assert set(get_settings().attachment_dir.iterdir()) == before
+
+
+def test_waiting_upload_does_not_block_another_client(client, body):
+    client.post(ENTRIES, json=body)
+    url = ENTRIES + "/" + body["id"]
+    waiting = Event()
+
+    def observe_write(connection, cursor, statement, *unused):
+        if statement == "BEGIN IMMEDIATE":
+            waiting.set()
+
+    # A delayed writer may hold SQLite's lock, but it must not prevent
+    # the browser or the phone from reaching an unrelated endpoint.
+    with ThreadPoolExecutor(2) as pool, engine.connect() as writer:
+        writer.exec_driver_sql("BEGIN IMMEDIATE")
+        event.listen(engine, "before_cursor_execute", observe_write)
+        try:
+            sending = pool.submit(upload, client, url, str(uuid4()), b"photo", '"1"')
+            assert waiting.wait(timeout=3)
+            health = pool.submit(client.get, f"{API}/health")
+            assert health.result(timeout=2).status_code == 200
+        finally:
+            writer.rollback()
+            event.remove(engine, "before_cursor_execute", observe_write)
+        assert sending.result(timeout=3).status_code == 200
+
+
+def test_parallel_file_replays_commit_one_file_and_one_version(client, body):
+    client.post(ENTRIES, json=body)
+    url = ENTRIES + "/" + body["id"]
+    fid = str(uuid4())
+    before = set(get_settings().attachment_dir.iterdir())
+
+    def attempt(content):
+        return upload(client, url, fid, content, '"1"').status_code
+
+    with ThreadPoolExecutor(4) as pool:
+        responses = list(pool.map(attempt, [b"phone", b"browser"] * 3))
+    assert sorted(responses) == [200, 200, 200, 409, 409, 409]
+    assert responses[0::2] == [responses[0]] * 3
+    assert responses[1::2] == [responses[1]] * 3
+    entry = client.get(url).json()
+    assert entry["version"] == 2
+    assert [file["id"] for file in entry["attachments"]] == [fid]
+    assert len(set(get_settings().attachment_dir.iterdir()) - before) == 1
 
 
 def test_deleted_parent_blocks_attachment_retry(client, body):

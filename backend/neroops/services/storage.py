@@ -4,6 +4,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import UploadFile
+from starlette.concurrency import run_in_threadpool
 
 ALLOWED_MIME_TYPES = {
     "image/jpeg",
@@ -42,6 +43,11 @@ def safe_filename(filename: str | None) -> str:
 
 
 async def save_upload(upload: UploadFile, directory: Path) -> tuple[str, str, int, str]:
+    """Async entry point for callers that are running on an event loop."""
+    return await run_in_threadpool(save_upload_sync, upload, directory)
+
+
+def save_upload_sync(upload: UploadFile, directory: Path) -> tuple[str, str, int, str]:
     """Persist an uploaded attachment and return metadata for the database.
 
     The file is streamed to disk in chunks, its SHA-256 digest is calculated
@@ -61,29 +67,28 @@ async def save_upload(upload: UploadFile, directory: Path) -> tuple[str, str, in
         InvalidUpload: If the MIME type is unsupported or the file is larger
             than ``MAX_FILE_SIZE``.
     """
-    mime_type = upload.content_type or "application/octet-stream"
-    if mime_type not in ALLOWED_MIME_TYPES:
-        raise InvalidUpload("Unsupported file type")
+    with upload.file as source:
+        mime_type = upload.content_type or "application/octet-stream"
+        if mime_type not in ALLOWED_MIME_TYPES:
+            raise InvalidUpload("Unsupported file type")
 
-    original_name = safe_filename(upload.filename)
-    extension = Path(original_name).suffix.lower()
-    stored_name = f"{uuid.uuid4()}{extension}"
-    target = directory / stored_name
-    digest = hashlib.sha256()
-    size = 0
+        original_name = safe_filename(upload.filename)
+        extension = Path(original_name).suffix.lower()
+        stored_name = f"{uuid.uuid4()}{extension}"
+        target = directory / stored_name
+        digest = hashlib.sha256()
+        size = 0
 
-    try:
-        with target.open("wb") as output:
-            while chunk := await upload.read(1024 * 1024):
-                size += len(chunk)
-                if size > MAX_FILE_SIZE:
-                    raise InvalidUpload("File is larger than 12 MB")
-                digest.update(chunk)
-                output.write(chunk)
-    except Exception:
-        target.unlink(missing_ok=True)
-        raise
-    finally:
-        await upload.close()
+        try:
+            with target.open("wb") as output:
+                while chunk := source.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_FILE_SIZE:
+                        raise InvalidUpload("File is larger than 12 MB")
+                    digest.update(chunk)
+                    output.write(chunk)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
 
     return original_name, stored_name, size, digest.hexdigest()

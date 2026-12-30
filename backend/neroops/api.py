@@ -50,7 +50,7 @@ from neroops.services.health_analytics import (
     find_food_symptom_associations,
 )
 from neroops.services.reports import build_summary
-from neroops.services.storage import InvalidUpload, save_upload
+from neroops.services.storage import InvalidUpload, save_upload_sync
 
 router = APIRouter(prefix="/api/v1")
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -293,7 +293,7 @@ def delete_entry(
 
 
 @router.post("/entries/{entry_id}/attachments", response_model=AttachmentRead)
-async def create_attachment(
+def create_attachment(
     entry_id: str,
     session: SessionDep,
     settings: SettingsDep,
@@ -302,8 +302,10 @@ async def create_attachment(
     attachment_id: Annotated[UUID | None, Header(alias="X-Attachment-ID")] = None,
     if_match: IfMatch = None,
 ) -> Attachment:
+    # FastAPI runs a synchronous route in a worker. Neither writing the
+    # upload nor waiting for SQLite's single writer should stall the API.
     try:
-        filename, stored_name, size, sha256 = await save_upload(file, settings.attachment_dir)
+        filename, stored_name, size, sha256 = save_upload_sync(file, settings.attachment_dir)
     except InvalidUpload as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -357,6 +359,9 @@ async def create_attachment(
         return attachment
     finally:
         if not stored:
+            # Release the writer before the framework handles a rejected
+            # replay and before touching the discarded file on disk.
+            session.rollback()
             (settings.attachment_dir / stored_name).unlink(missing_ok=True)
 
 
