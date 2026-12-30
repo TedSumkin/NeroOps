@@ -60,10 +60,10 @@ def _local_date(entry: Entry, tz: timezone | ZoneInfo) -> date:
         Date of occurrence (date)
 
     Raises:
-        ValueError if tzinfo is not specified in occurrence_at
+        ValueError if occurred_at has no UTC offset.
     """
-    if entry.occurred_at.tzinfo is None:
-        raise ValueError(...)
+    if entry.occurred_at.utcoffset() is None:
+        raise ValueError("Timezone not specified in symptom datetime")
     return entry.occurred_at.astimezone(tz).date()
 
 
@@ -161,11 +161,6 @@ def count_symptom_free_days(
     """
     if isinstance(local_tz, str):
         local_tz = ZoneInfo(local_tz)
-
-    # check for naive datetimes
-    for entry in entry_list:
-        if entry.occurred_at.tzinfo is None:
-            raise ValueError("Timezone not specified in symptom datetime")
 
     # calculate number of days with symptoms and subtract it from period_days
     result = _period_days(from_date, to_date)
