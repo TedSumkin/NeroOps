@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { HealthReport, Summary } from "../src/types";
 
 test("loads health analytics and keeps basic reports available after a failure or offline", async ({ page, context }) => {
-  let recorded = { current: 1, previous: 1 };
+  let recorded: HealthReport["recorded_days"] = { current: 1, previous: 1 };
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
     const from = url.searchParams.get("from") ?? "";
@@ -78,6 +78,12 @@ test("loads health analytics and keeps basic reports available after a failure o
   await expect(page.getByText(/За выбранный период записей нет/)).toBeVisible();
   await expect(page.getByText("Дни без записанных симптомов")).toHaveCount(0);
   await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
+
+  recorded = undefined;
+  await page.getByLabel("По", { exact: true }).fill("2026-01-08");
+  await expect(page.getByText(/нет данных о заполнении прошлого периода/)).toBeVisible();
+  await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
+  await expect(page.getByText("Дни без записанных симптомов")).toBeVisible();
 
   await page.route("**/api/v1/reports/health?*", (route) => route.fulfill({ status: 503 }));
   await page.getByLabel("По", { exact: true }).fill("2026-01-05");

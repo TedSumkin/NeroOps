@@ -81,3 +81,24 @@ def test_live_read_includes_wal_and_refuses_mixed_diaries(tmp_path):
         db.execute("INSERT INTO entries VALUES ('b','q','note','2030-05-01 00:00:00','{}','')")
         db.commit()
         assert run_check(path).returncode != 0
+
+
+def test_checker_detects_wrong_category_frequencies(monkeypatch):
+    from datetime import UTC, datetime
+    from runpy import run_path
+    from zoneinfo import ZoneInfo
+
+    import pytest
+    from neroops.models import Entry, EntryType
+    from neroops.services import health_analytics
+
+    check = run_path(str(ROOT / "scripts/check_health_metrics.py"))["verify"]
+    entry = Entry(
+        id="s",
+        type=EntryType.symptom,
+        payload={"category": "gas", "count": 3},
+        occurred_at=datetime(2030, 1, 1, tzinfo=UTC),
+    )
+    monkeypatch.setattr(health_analytics, "symptom_frequency", lambda *args: {"gas": 1})
+    with pytest.raises(ArithmeticError):
+        check([entry], ZoneInfo("UTC"), 7)
