@@ -186,3 +186,71 @@ test("cannot remove a damaged file while its upload acknowledgement is in flight
   });
   expect(result).toEqual([true, 1]);
 });
+
+test("persists a sealed dose, queue item and handled reminder together across reload", async ({ page }) => {
+  await storagePage(page);
+  await page.evaluate(async () => {
+    const api = await import(location.origin + "/src/db.ts");
+    const reminder = {id:"reminder", name:"private drug"};
+    const key = "reminders:dog";
+    await api.setMeta(key, [reminder]);
+    const entry = {id:"dose", pet_id:"dog", type:"medication", payload:{name:reminder.name}};
+    await api.enqueue({id:entry.id, entry, status:"pending", files:[]}, {
+      key, value:[{...reminder, handled:"2030-05-05"}],
+    });
+  });
+  await page.reload();
+  const state = await page.evaluate(async () => {
+    const api = await import(location.origin + "/src/db.ts");
+    const read = <T>(op: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+      op.onsuccess = () => resolve(op.result);
+      op.onerror = () => reject(op.error);
+    });
+    const db = await read(indexedDB.open("neroops"));
+    const key = "reminders:dog";
+    const rows = await Promise.all(["entries", "queue", "meta"].map(store =>
+      read(db.transaction(store).objectStore(store).get(store === "meta" ? key : "dose"))));
+    db.close();
+    return {
+      encrypted: rows.every(row => row.data instanceof ArrayBuffer && row.iv instanceof Uint8Array &&
+        !JSON.stringify(row).includes("private drug") && !JSON.stringify(row).includes("2030-05-05")),
+      reminder: await api.getMeta(key),
+      cached: (await api.getCachedEntries())[0].payload.name,
+      queued: (await api.getQueue())[0].entry.payload.name,
+    };
+  });
+  expect(state).toEqual({
+    encrypted:true, reminder:[{id:"reminder",name:"private drug",handled:"2030-05-05"}],
+    cached:"private drug", queued:"private drug",
+  });
+});
+
+for (const store of ["queue", "meta"]) {
+  test(`rolls back the entire dose if ${store} rejects the write`, async ({ page }) => {
+    await storagePage(page);
+    const result = await page.evaluate(async (store) => {
+      const api = await import(location.origin + "/src/db.ts");
+      const key = "reminders:dog";
+      const original = [{id:"reminder",name:"private drug"}];
+      await api.setMeta(key, original);
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function(value: any, key?: IDBValidKey) {
+        if (this.name === store) throw new DOMException("test", "QuotaExceededError");
+        return put.call(this, value, key);
+      };
+      let rejected = false;
+      try {
+        const entry = {id:"dose", pet_id:"dog", type:"medication", payload:{name:"private drug"}};
+        await api.enqueue({id:"dose", entry, status:"pending", files:[]}, {
+          key, value:[{...original[0], handled:"2030-05-05"}],
+        });
+      } catch {
+        rejected = true;
+      } finally {
+        IDBObjectStore.prototype.put = put;
+      }
+      return [rejected, await api.getMeta(key), await api.getQueue(), await api.getCachedEntries()];
+    }, store);
+    expect(result).toEqual([true, [{id:"reminder",name:"private drug"}], [], []]);
+  });
+}
