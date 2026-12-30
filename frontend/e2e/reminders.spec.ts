@@ -116,3 +116,55 @@ test("denied notification permission leaves a visible in-app fallback", async ({
   await page.clock.fastForward("01:00:00");
   await expect(button(page, "Записать приём")).toBeVisible();
 });
+
+test("renaming a paused daily reminder after it started keeps it disabled", async ({ page }) => {
+  await setup(page);
+  await page.getByLabel("Ежедневно").check();
+  await button(page, "Сохранить напоминание").click();
+  await button(page, "Отключить").click();
+  await page.clock.fastForward("02:00:00");
+  await button(page, "Изменить напоминание").click();
+  await page.getByLabel("Название препарата").fill("Новое имя");
+  await button(page, "Сохранить напоминание").click();
+  await expect(page.getByText("Новое имя", { exact: true })).toBeVisible();
+  await expect(button(page, "Включить")).toBeVisible();
+  await expect(button(page, "Записать приём")).toHaveCount(0);
+  await button(page, "Включить").click();
+  await button(page, "Изменить напоминание").click();
+  await page.getByLabel("Название препарата").fill("Снова");
+  await button(page, "Сохранить напоминание").click();
+  await expect(button(page, "Записать приём")).toBeVisible();
+});
+
+test("editing a future paused reminder does not reenable it", async ({ page }) => {
+  await setup(page);
+  await button(page, "Сохранить напоминание").click();
+  await button(page, "Отключить").click();
+  await button(page, "Изменить напоминание").click();
+  await page.getByLabel("Дата и время напоминания").fill("2030-05-06T11:00");
+  await button(page, "Сохранить напоминание").click();
+  await expect(button(page, "Новое напоминание")).toBeVisible();
+  await expect(button(page, "Включить")).toBeVisible();
+});
+
+test("two open forms cannot enqueue the same dose twice", async ({ page }) => {
+  const { writes } = await setup(page);
+  await button(page, "Сохранить напоминание").click();
+  await page.clock.fastForward("02:00:00");
+  const other = await page.context().newPage();
+  await other.goto("/");
+  await button(other, "Напоминания о лекарствах").click();
+  for (const tab of [page, other]) {
+    await button(tab, "Записать приём").click();
+    await tab.getByLabel("Доза", { exact: true }).fill("1");
+    await tab.getByLabel("Единица").selectOption("mg");
+  }
+  await Promise.all([page, other].map(tab => button(tab, "Записать").click()));
+  await expect.poll(() => writes.length).toBe(1);
+  await expect.poll(async () => {
+    const errors = await Promise.all([page, other].map(tab =>
+      tab.getByText(/Напоминание уже обработано или изменено/).count()));
+    return errors[0] + errors[1];
+  }).toBe(1);
+  expect(writes).toHaveLength(1);
+});
