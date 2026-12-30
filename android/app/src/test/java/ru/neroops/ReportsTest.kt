@@ -45,6 +45,18 @@ class ReportsTest {
     }
 
     @Test
+    fun missingDaysUseCalendarCoverageAndKeepAnUnknownPeriodDistinctFromZero() {
+        val summary = localSummary(diary.recent_entries, day, day.plusDays(6), moscow)
+        assertEquals(6, missingDayCount(7, summary.daily_counts.size))
+        assertEquals(7, missingDayCount(7, 0))
+        assertEquals(0, missingDayCount(7, 7))
+        assertEquals(0, missingDayCount(1, 1))
+        assertNull(missingDayCount(7, null))
+        assertNull(missingDayCount(7, 8))
+        assertNull(missingDayCount(7, -1))
+    }
+
+    @Test
     fun rejectDifferentCoverageBeforeShowingOrCachingServerAnalysis() {
         val empty = localSummary(emptyList(), day, day, moscow)
         val filled = localSummary(diary.recent_entries, day, day, moscow)
