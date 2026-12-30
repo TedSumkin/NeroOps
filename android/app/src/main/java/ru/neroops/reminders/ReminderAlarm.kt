@@ -49,7 +49,22 @@ private const val NOTICE = 1318
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
 class ReminderReceiver : BroadcastReceiver() {
+    companion object {
+        const val ALARM = "ru.neroops.REMINDER_ALARM"
+
+        fun accepts(action: String?) =
+            when (action) {
+                ALARM,
+                Intent.ACTION_BOOT_COMPLETED,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED,
+                Intent.ACTION_MY_PACKAGE_REPLACED -> true
+                else -> false
+            }
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
+        if (!accepts(intent.action)) return
         val result = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -67,7 +82,12 @@ class ReminderAlarm(private val app: NeroApp) {
     private val announcements = app.getSystemService(NotificationManager::class.java)
     private val alarms = app.getSystemService(AlarmManager::class.java)
     private val alarm =
-        PendingIntent.getBroadcast(app, NOTICE, Intent(app, ReminderReceiver::class.java), FLAGS)
+        PendingIntent.getBroadcast(
+            app,
+            NOTICE,
+            Intent(app, ReminderReceiver::class.java).setAction(ReminderReceiver.ALARM),
+            FLAGS,
+        )
 
     fun monitor(scope: CoroutineScope) = scope.launch {
         var initial = true
