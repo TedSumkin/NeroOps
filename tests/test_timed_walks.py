@@ -45,10 +45,21 @@ def test_walk_end_survives_retries_and_duration_corrections():
             {"occurred_at": "2026-04-15T21:03:00Z"},
             {"payload": {**payload, "ended_at": "2026-04-15T20:58:41Z"}},
         ]:
-            assert client.patch(
-                path, json=changes, headers={"If-Match": changed.headers["etag"]}
-            ).status_code == 422
+            assert (
+                client.patch(
+                    path, json=changes, headers={"If-Match": changed.headers["etag"]}
+                ).status_code
+                == 422
+            )
         assert client.get(path).json()["payload"] == replay.json()["payload"]
+        # Older Android forms only serialize fields the editor knows about.
+        legacy_edit = client.patch(
+            path,
+            json={"payload": {"duration_minutes": 8}},
+            headers={"If-Match": changed.headers["etag"]},
+        )
+        assert legacy_edit.status_code == 200
+        assert legacy_edit.json()["payload"]["ended_at"] == payload["ended_at"]
 
 
 @pytest.mark.parametrize(
