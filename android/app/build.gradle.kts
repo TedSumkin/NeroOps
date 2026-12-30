@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -16,6 +17,26 @@ val signing = Properties().apply {
     if (propertiesFile.isFile) propertiesFile.inputStream().use { load(it) }
 }
 
+val defaultServerAddress = providers
+    .fileContents(rootProject.layout.projectDirectory.file("neroops.local.properties"))
+    .asText
+    .orElse("")
+    .map { content ->
+        val settings = Properties().apply { load(content.reader()) }
+        val address = settings.getProperty("server.address", "").trim()
+        if (address.isEmpty()) return@map ""
+        val uri = runCatching { URI(address) }.getOrNull()
+        require(
+            uri != null && uri.scheme.equals("https", ignoreCase = true) && uri.host != null &&
+                uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+                !uri.rawAuthority.endsWith(":") &&
+                uri.rawPath.orEmpty() in setOf("", "/") && (uri.port == -1 || uri.port in 1..65535)
+        ) {
+            "server.address in neroops.local.properties must be an HTTPS origin."
+        }
+        uri.toASCIIString().trimEnd('/')
+    }
+
 android {
     namespace = "ru.neroops"
     testBuildType = providers.gradleProperty("testedVariant").orElse("debug").get()
@@ -29,8 +50,9 @@ android {
         applicationId = "ru.neroops"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 8
-        versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.5"
+        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 9
+        versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.6"
+        buildConfigField("String", "DEFAULT_SERVER_ADDRESS", "\"${defaultServerAddress.get()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ru.neroops.BuildConfig
 import ru.neroops.R
 import ru.neroops.data.local.Profile
 
@@ -29,7 +30,9 @@ fun LoginScreen(
     onCancel: (() -> Unit)? = null,
     connect: (String, String, String) -> Unit,
 ) {
-    var address by rememberSaveable(profile?.id) { mutableStateOf(profile?.address.orEmpty()) }
+    var address by rememberSaveable(profile?.id) {
+        mutableStateOf(profile?.address ?: BuildConfig.DEFAULT_SERVER_ADDRESS)
+    }
     var login by rememberSaveable(profile?.id) { mutableStateOf(profile?.login.orEmpty()) }
     // Password text must not enter saved state or the IME's learning dictionary.
     var password by remember { mutableStateOf("") }

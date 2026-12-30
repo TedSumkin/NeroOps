@@ -177,7 +177,7 @@ class DiaryUiTest {
         val title = "Прогулка у реки " + freshId().take(4)
         try {
             waitFor("Адрес сервера")
-            compose.onNodeWithText("Адрес сервера").performTextInput(STAND_ORIGIN)
+            compose.onNodeWithText("Адрес сервера").performTextReplacement(STAND_ORIGIN)
             compose.onNodeWithText("Логин").performTextInput("tester")
             compose.onNodeWithText("Пароль").performTextInput(password)
             compose.onNodeWithText("Подключить дневник").performScrollTo().performClick()
