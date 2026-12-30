@@ -89,10 +89,7 @@ export function AccountSettings() {
   return <section className="settings-card account">
     <h3>Аккаунт</h3>
     <p>{account.email}</p>
-    <details>
-      <summary>Сменить пароль или выйти</summary>
-      <p>При смене пароля все устройства выйдут из аккаунта. Черновики останутся на устройстве.</p>
-    </details>
+    <p>При смене пароля все устройства выйдут из аккаунта. Черновики останутся на устройстве.</p>
     <AccountForm settings />
   </section>;
 }

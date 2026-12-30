@@ -60,7 +60,7 @@ test("never displays or sends another account's offline queue after switching", 
     return route.fulfill({ json: { items: [], total: 0 } });
   });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Рэй" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Рэй", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Как Рэй сегодня?" })).toBeVisible();
   await page.getByRole("button", { name: "Начать прогулку" }).click();
   await expect(page.getByRole("button", { name: "Завершить прогулку" })).toBeVisible();
@@ -75,7 +75,7 @@ test("never displays or sends another account's offline queue after switching", 
   await page.getByLabel("Пароль", { exact: true }).fill("some synthetic password");
   await page.getByRole("button", { name: "Войти", exact: true }).click();
   const before = creates;
-  await expect(page.getByRole("heading", { name: "Мира" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Мира", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Начать прогулку" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Завершить прогулку" })).toHaveCount(0);
   await page.getByRole("button", { name: "История" }).click();
