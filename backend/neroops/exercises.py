@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from ipaddress import IPv4Address
 from typing import Annotated
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -18,6 +19,21 @@ from neroops.services import sync
 router = APIRouter(prefix="/exercises")
 SessionDep = Annotated[Session, Depends(get_session)]
 IfMatch = Annotated[str | None, Header(alias="If-Match")]
+
+
+def supported_host(host: str) -> bool:
+    # A browser treats digit-only hosts such as 127.1 as IPv4 shorthand.
+    # Require the same unambiguous spelling as the Android URI parser.
+    labels = host.split(".")
+    if labels[-1].isdigit():
+        try:
+            return str(IPv4Address(host)) == host
+        except ValueError:
+            return False
+    return all(
+        1 <= len(label) <= 63 and not label.startswith("-") and not label.endswith("-")
+        for label in labels
+    )
 
 
 class ExerciseDraft(BaseModel):
@@ -50,10 +66,10 @@ class ExerciseDraft(BaseModel):
                 or parsed.port == 0
                 or parsed.netloc.endswith(":")
                 or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?", parsed.netloc)
-                or any(
-                    not label or label.startswith("-") or label.endswith("-")
-                    for label in parsed.hostname.split(".")
-                )
+                or not supported_host(parsed.hostname)
+                or "[" in parsed.path
+                or "]" in parsed.path
+                or "#" in parsed.fragment
                 or not value.isprintable()
                 or re.search(r'[\s\\<>"{}|^\x60]|%(?![\da-fA-F]{2})', value)
             ):
