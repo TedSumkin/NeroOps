@@ -27,7 +27,7 @@ class ExportTest {
         csvId: String = row.id,
         extra: Boolean = false,
     ) {
-        ZipOutputStream(file.outputStream()).use { out ->
+        ZipOutputStream(TemporaryFiles.output(file)).use { out ->
             fun add(name: String, text: String) {
                 out.putNextEntry(ZipEntry(name))
                 out.write(text.toByteArray())
@@ -43,6 +43,31 @@ class ExportTest {
             add("attachments/${row.id}/same.png", "1")
             if (last != null) add("attachments/${row.id}/${freshId()}/same.png", last)
             if (extra) add("../outside", "test")
+        }
+    }
+
+    @Test
+    fun cacheUsesSeekableAuthenticatedEncryptionAndRejectsSubstitution() {
+        val first = File.createTempFile("cache", ".bin")
+        val second = File.createTempFile("cache", ".bin")
+        val payload = ByteArray(2_100_111) { (it % 251).toByte() }
+        try {
+            TemporaryFiles.output(first).use { it.write(payload) }
+            assertFalse(first.readBytes().copyOf(64).contentEquals(payload.copyOf(64)))
+            assertArrayEquals(payload, TemporaryFiles.input(first).use { it.readBytes() })
+            TemporaryFiles.channel(first).use { channel ->
+                val tail = java.nio.ByteBuffer.allocate(10)
+                channel.position(payload.size - 10L)
+                assertEquals(10, channel.read(tail))
+                assertArrayEquals(payload.takeLast(10).toByteArray(), tail.array())
+            }
+            second.writeBytes(first.readBytes())
+            assertTrue(runCatching { TemporaryFiles.input(second).use { it.readBytes() } }.isFailure)
+            first.writeBytes(first.readBytes().also { it[200] = it[200].inc() })
+            assertTrue(runCatching { TemporaryFiles.input(first).use { it.readBytes() } }.isFailure)
+        } finally {
+            first.delete()
+            second.delete()
         }
     }
 
