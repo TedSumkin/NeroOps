@@ -7,7 +7,7 @@ from datetime import UTC
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from neroops.models import Creation, Entry, Pet
+from neroops.models import Creation, Entry, Exercise, Pet
 from neroops.schemas import EntryCreate
 
 
@@ -17,11 +17,13 @@ def begin(session: Session, *, write: bool = False) -> None:
     session.connection().exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
 
 
-def etag(resource: Pet | Entry) -> str:
+def etag(resource: Pet | Entry | Exercise) -> str:
     return f'"{resource.version}"'
 
 
-def check_version(resource: Pet | Entry, condition: str | None, *, required: bool) -> None:
+def check_version(
+    resource: Pet | Entry | Exercise, condition: str | None, *, required: bool
+) -> None:
     if condition is None:
         if required:
             raise HTTPException(428, "If-Match required")

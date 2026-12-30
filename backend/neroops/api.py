@@ -27,6 +27,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from neroops.config import Settings, get_settings
 from neroops.database import get_session
+from neroops.exercises import ExerciseRead, ordered_exercises
+from neroops.exercises import router as exercise_router
 from neroops.models import Attachment, Creation, Entry, EntryType, Pet
 from neroops.schemas import (
     AttachmentRead,
@@ -55,6 +57,7 @@ from neroops.services.reports import build_summary
 from neroops.services.storage import InvalidUpload, save_upload_sync
 
 router = APIRouter(prefix="/api/v1")
+router.include_router(exercise_router)
 SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 IfMatch = Annotated[str | None, Header(alias="If-Match")]
@@ -518,7 +521,10 @@ def report_health(
 
 
 @router.get("/export")
-def export_data(session: SessionDep, settings: SettingsDep) -> StreamingResponse:
+def export_data(
+    session: SessionDep, settings: SettingsDep, include_exercises: bool = False
+) -> StreamingResponse:
+    sync.begin(session)
     pet = get_default_pet(session)
     entries = list(
         session.scalars(
@@ -532,7 +538,12 @@ def export_data(session: SessionDep, settings: SettingsDep) -> StreamingResponse
     # Keep the archive on disk even for a large photo library.
     output = tempfile.TemporaryFile()
     try:
-        _write_export(output, pet, entries, settings)
+        catalogue = (
+            [ExerciseRead.model_validate(row) for row in ordered_exercises(session, pet.id)]
+            if include_exercises
+            else None
+        )
+        _write_export(output, pet, entries, settings, catalogue)
         output.seek(0)
     except BaseException:
         output.close()
@@ -552,7 +563,13 @@ def _export_chunks(output: BinaryIO) -> Iterator[bytes]:
             yield chunk
 
 
-def _write_export(output: BinaryIO, pet: Pet, entries: list[Entry], settings: Settings) -> None:
+def _write_export(
+    output: BinaryIO,
+    pet: Pet,
+    entries: list[Entry],
+    settings: Settings,
+    catalogue: list[ExerciseRead] | None = None,
+) -> None:
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(
             "pet.json",
@@ -570,6 +587,16 @@ def _write_export(output: BinaryIO, pet: Pet, entries: list[Entry], settings: Se
                 indent=2,
             ),
         )
+
+        if catalogue is not None:
+            archive.writestr(
+                "exercises.json",
+                json.dumps(
+                    [item.model_dump(mode="json") for item in catalogue],
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            )
 
         csv_buffer = io.StringIO()
         writer = csv.DictWriter(

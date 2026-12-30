@@ -125,7 +125,11 @@ fun verifyExport(file: File, petId: String): Int =
                 .groupingBy { it }
                 .eachCount()
                 .toMutableMap()
-        val paths = names - setOf("pet.json", "entries.csv", "entries.json")
+        if ("exercises.json" in names) {
+            val exercises = zip.checked("exercises.json") { wire.decodeFromStream<List<Exercise>>(it) }
+            require(exercises.map { it.checkedFor(petId).id }.toSet().size == exercises.size)
+        }
+        val paths = names - setOf("pet.json", "entries.csv", "entries.json", "exercises.json")
         for (path in paths) {
             val components = path.split('/')
             require(components.first() == "attachments" && components.size in 3..4)

@@ -37,7 +37,10 @@ export function switchAccount() {
 }
 
 export function protectedUrl(path: string) {
-  return identity?.id ? path + "?account=" + encodeURIComponent(identity.id) : path;
+  if (!identity?.id) return path;
+  const url = new URL(path, location.origin);
+  url.searchParams.set("account", identity.id);
+  return url.pathname + url.search + url.hash;
 }
 
 export async function diaryFetch(path: string, init?: RequestInit) {

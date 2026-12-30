@@ -11,6 +11,9 @@ class SyncConflict extends Error {}
 
 async function checkResponse(response: Response) {
   if (response.ok) return;
+  if (response.status === 409 && response.url.includes("/api/v1/exercises")) {
+    throw new Error("Упражнение с таким названием уже есть.");
+  }
   if ([409, 410, 412, 428].includes(response.status)) {
     throw new SyncConflict("Данные изменились или устарели. Сохраните свой вариант, обновите дневник и сверьте изменения.");
   }

@@ -22,6 +22,7 @@ import {
   setMeta,
 } from "./db";
 import { entryDefinitions, entryOrder, type EntryField } from "./entryConfig";
+import { Exercises } from "./Exercises";
 import { WalkTimer } from "./WalkTimer";
 import { QueueReview } from "./QueueReview";
 import type { Entry, EntryType, HealthReport, Pet, QueuedFile, Summary, SyncStatus } from "./types";
@@ -354,11 +355,16 @@ function EntryForm({
     Object.fromEntries(
       Object.entries(editing?.payload ?? {}).map(([key, value]) => [
         key,
-        value == null ? "" : Array.isArray(value) ? value.join(", ") : String(value),
+        key === "commands" || value == null ? "" : String(value),
       ]),
     ), [editing],
   );
   const [values, setValues] = useState(initialValues);
+  // Saved commands are separate snapshots. Only split newly typed free text.
+  const [exercises, setExercises] = useState<string[]>(() => {
+    const saved = editing?.payload.commands;
+    return Array.isArray(saved) ? [...saved] : [];
+  });
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -367,6 +373,7 @@ function EntryForm({
   const changeType = (nextType: EntryType) => {
     if (editing) return;
     setType(nextType);
+    setExercises([]);
     setValues({});
   };
 
@@ -375,10 +382,10 @@ function EntryForm({
     setSaving(true);
     setError("");
     try {
-      // Keep unedited server values intact, including nullable fields and
-      // Android training commands that may themselves contain commas.
+      // Keep unedited server values intact, including nullable fields.
       const payload: Record<string, unknown> = { ...editing?.payload };
       for (const field of definition.fields) {
+        if (field.name === "commands") continue;
         const value = values[field.name];
         if (field.required && !value) throw new Error(`Заполните поле «${field.label}»`);
         if (editing && value === initialValues[field.name]) continue;
@@ -386,15 +393,21 @@ function EntryForm({
           delete payload[field.name];
           continue;
         }
-        if (field.name === "commands") {
-          payload[field.name] = value.split(",").map((item) => item.trim()).filter(Boolean);
-        } else if (field.kind === "number" || field.kind === "score") {
+        if (field.kind === "number" || field.kind === "score") {
           payload[field.name] = Number(value);
         } else {
           payload[field.name] = value;
         }
       }
 
+      if (type === "training") {
+        const typed = (values.commands ?? "").split(",").map(item => item.trim()).filter(Boolean);
+        const commands = editing
+          ? [...exercises, ...typed.filter(item => !exercises.includes(item))]
+          : [...typed, ...exercises.filter(item => !typed.includes(item))];
+        if (commands.length > 30) throw new Error("Допустимо до 30 команд");
+        payload.commands = commands;
+      }
       if (editing) {
         if (!navigator.onLine) throw new Error("Редактирование сохранённой записи требует сети");
         const start = occurredAt === toLocalDateTimeInput(new Date(editing.occurred_at))
@@ -477,6 +490,9 @@ function EntryForm({
               onChange={(event) => setOccurredAt(event.target.value)}
             />
           </label>
+          {type === "training" && (
+            <Exercises key={pet.id} pet={pet.id} selection={{ names: exercises, select: setExercises }} />
+          )}
           <div className="dynamic-fields">
             {definition.fields.map((field) => (
               <EntryFieldControl
@@ -1001,6 +1017,7 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
         <p className="eyebrow">СИСТЕМА</p>
         <h2>Настройки</h2>
       </div>
+      <Exercises key={pet.id} pet={pet.id} />
       <section className="settings-card">
         <h3>{pet.name.trim() ? `Профиль · ${pet.name.trim()}` : "Профиль питомца"}</h3>
         <form onSubmit={savePet}>
@@ -1037,7 +1054,7 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
       <section className="settings-card">
         <h3>Данные</h3>
         <p>Полный архив содержит JSON, CSV и все прикреплённые файлы.</p>
-        <a className="secondary-button download-link" href={protectedUrl("/api/v1/export")}>
+        <a className="secondary-button download-link" href={protectedUrl("/api/v1/export?include_exercises=true")}>
           Скачать экспорт
         </a>
       </section>
