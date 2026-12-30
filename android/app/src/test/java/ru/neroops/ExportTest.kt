@@ -26,6 +26,7 @@ class ExportTest {
         last: String? = "1",
         csvId: String = row.id,
         extra: Boolean = false,
+        exercises: List<Exercise>? = null,
     ) {
         ZipOutputStream(TemporaryFiles.output(file)).use { out ->
             fun add(name: String, text: String) {
@@ -42,6 +43,7 @@ class ExportTest {
             )
             add("attachments/${row.id}/same.png", "1")
             if (last != null) add("attachments/${row.id}/${freshId()}/same.png", last)
+            if (exercises != null) add("exercises.json", wire.encodeToString(exercises))
             if (extra) add("../outside", "test")
         }
     }
@@ -69,6 +71,27 @@ class ExportTest {
         } finally {
             first.delete()
             second.delete()
+        }
+    }
+
+    @Test
+    fun catalogueExportBelongsToTheRequestedPetAndIncludesOnlyVideoLinks() {
+        val file = File.createTempFile("exercises", ".zip")
+        try {
+            val row = Exercise(freshId(), sample.pet.id, "Рядом", listOf("https://example.org/v"), 1)
+            zip(file, exercises = listOf(row))
+            assertFalse(file.readBytes().decodeToString().contains("exercises.json"))
+            assertEquals(2, verifyExport(file, sample.pet.id))
+            for (bad in listOf(
+                listOf(row, row),
+                listOf(row.copy(pet_id = freshId())),
+                listOf(row.copy(videos = listOf("file:///secret"))),
+            )) {
+                zip(file, exercises = bad)
+                assertThrows(IllegalArgumentException::class.java) { verifyExport(file, sample.pet.id) }
+            }
+        } finally {
+            file.delete()
         }
     }
 

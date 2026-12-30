@@ -1,0 +1,38 @@
+.exercise-list, .exercise-list article {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.exercise-list { margin-block: 12px; }
+.exercise-list article {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.exercise-list article label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+}
+.exercise-list article input { width: 20px; height: 20px; accent-color: var(--forest); }
+.exercise-list article a { color: var(--forest); padding-block: 8px; }
+.exercise-list button:not(.secondary-button) {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  padding: 10px;
+  min-height: 44px;
+  font-size: .9rem;
+}
+.exercise-list button:disabled { opacity: .55; }
+.exercise-list p { margin: 0; font-size: .9rem; line-height: 1.5; }
+.exercise-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.exercise-actions button { flex: 1 1 120px; }
+.exercise-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.exercise-list .exercise-chips button {
+  max-width: 100%;
+  background: var(--cream);
+  overflow-wrap: anywhere;
+}
+.exercise-chips span { font-weight: 700; padding-inline-start: 6px; }

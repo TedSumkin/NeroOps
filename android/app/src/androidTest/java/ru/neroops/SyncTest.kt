@@ -29,6 +29,14 @@ private open class Server : DiaryApi {
     var creates = 0
     var status = 200
 
+    override suspend fun exercises(): Response<List<Exercise>> = error("unexpected catalogue")
+
+    override suspend fun addExercise(draft: ExerciseDraft): Response<Exercise> = error("unexpected create")
+
+    override suspend fun updateExercise(id: String, etag: String, draft: ExerciseDraft): Response<Exercise> = error("unexpected edit")
+
+    override suspend fun removeExercise(id: String, etag: String): Response<Unit> = error("unexpected delete")
+
     override suspend fun health() = Response.success(Health("ok"))
 
     override suspend fun bootstrap(): Response<Bootstrap> =
