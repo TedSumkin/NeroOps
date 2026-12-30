@@ -98,6 +98,15 @@ class ExercisesTest {
             val delete = host.takeRequest()
             assertEquals("DELETE", delete.method)
             assertEquals("\"2\"", delete.getHeader("If-Match"))
+            val account = service(host.url("/").toString(), "person@example.org", "token", http, bearer = true)
+            host.enqueue(MockResponse().setBody(wire.encodeToString(listOf(item))))
+            host.enqueue(MockResponse().setBody("archive"))
+            assertEquals(listOf(item), account.exercises().checkedBody())
+            assertEquals("Bearer token", host.takeRequest().getHeader("Authorization"))
+            account.export().checkedBody().close()
+            val export = host.takeRequest()
+            assertEquals("/api/v1/export?include_exercises=true", export.path)
+            assertEquals("Bearer token", export.getHeader("Authorization"))
         }
     }
 }

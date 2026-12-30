@@ -152,3 +152,40 @@ test("can remove the selection after a different tab deletes the exercise", asyn
   await expect.poll(() => entries.length).toBe(1);
   expect(entries[0].payload.commands ?? []).toEqual([]);
 });
+
+test("binds exercise downloads and offline snapshots to the current account", async ({ page }) => {
+  const first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  let user = first;
+  await page.route("**/api/v1/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith("/status")) return route.fulfill({ json: {
+      id: user, enabled: true, email: user[0] + "@example.org", expires: 2147483647,
+    } });
+    if (path.endsWith("/health")) return route.fulfill({ json: { status: "ok" } });
+    expect(request.headers()["x-neroops-account"]).toBe(user);
+    // Deliberately give both accounts the same pet UUID to exercise local isolation.
+    if (path.endsWith("/bootstrap")) return route.fulfill({ json: {
+      pet, entry_types: [], recent_entries: [], server_time: new Date().toISOString(),
+      capabilities: { safe_retries: true, require_if_match: true },
+    } });
+    if (path.endsWith("/exercises")) return user === first
+      ? route.fulfill({ json: [sample] }) : route.abort("connectionrefused");
+    return route.fulfill({ json: { items: [], total: 0 } });
+  });
+  for (user of [first, second]) {
+    await page.goto("/");
+    await page.getByRole("button", { name: /Ещё/ }).click();
+    const link = await page.getByRole("link", { name: "Скачать экспорт" }).getAttribute("href");
+    const query = new URL(link!, page.url()).searchParams;
+    expect.soft(query.get("account")).toBe(user);
+    expect.soft(query.get("include_exercises")).toBe("true");
+    await page.getByRole("button", { name: "Упражнения", exact: true }).click();
+    if (user === first) await expect(page.getByText(sample.name)).toBeVisible();
+    else {
+      await expect(page.getByText(/Нет связи со справочником/)).toBeVisible();
+      await expect(page.getByText(sample.name)).toHaveCount(0);
+    }
+  }
+});
