@@ -75,12 +75,12 @@ class ReminderReceiver : BroadcastReceiver() {
         if (!accepts(intent.action)) return
         val result = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val app = context.applicationContext as NeroApp
-                if (app.awaitStorage()) app.reminders.refresh()
-            } finally {
-                result.finish()
-            }
+            val app = context.applicationContext as NeroApp
+            dispatchReminder(
+                refresh = { if (app.awaitStorage()) app.reminders.refresh() },
+                enqueue = {},
+                finish = result::finish,
+            )
         }
     }
 }
