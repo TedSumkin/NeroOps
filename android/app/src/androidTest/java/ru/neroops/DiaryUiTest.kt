@@ -25,6 +25,56 @@ class DiaryUiTest {
     }
 
     @Test
+    fun picksAnExerciseFromTheEncryptedOfflineCopy() {
+        Assume.assumeTrue(BuildConfig.SERVER_ADDRESS == STAND_ORIGIN)
+        val app = compose.activity.application as NeroApp
+        val store = app.store
+        val login = freshId()
+        val id = profileKey(STAND_ORIGIN, login, petId)
+        val profile = Profile.from(STAND_ORIGIN, login, Vault.seal(id, "synthetic"), diary())
+            .copy(halted = true, blockedUntil = System.currentTimeMillis() + 120_000)
+        val prefs = app.getSharedPreferences("exercise-cache", android.content.Context.MODE_PRIVATE)
+        val name = "Рядом, шаг"
+        val exercise = Exercise(freshId(), petId, name, listOf("https://example.org/watch"), 1)
+        val key = "exercises.$id"
+        try {
+            runBlocking {
+                app.ready.await()
+                store.activate(profile, diary())
+                store.dao.saveProfile(profile)
+            }
+            val encrypted = Vault.seal(key, wire.encodeToString(listOf(exercise)))
+            prefs.edit().putString(id, encrypted).apply()
+            waitFor("История")
+            val training = hasText("Дрессировка")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(training)
+            compose.onNode(training).performClick()
+            compose.onNodeWithText("Длительность, мин *").performTextInput("8")
+            compose.onNodeWithText("Упражнения").performScrollTo().performClick()
+            waitFor(name)
+            compose.onNodeWithText(name).performScrollTo().performClick()
+            compose.onNodeWithText("Сохранить запись").performScrollTo().performClick()
+            waitFor("История")
+            runBlocking {
+                val entry = store.dao.entries(id).single().entry()
+                Assert.assertEquals("""["Рядом, шаг"]""", entry.payload["commands"].toString())
+            }
+        } finally {
+            runBlocking {
+                SyncWork.pause(app, id)
+                store.dao.pauseAll()
+                for (row in store.dao.entries(id)) {
+                    store.dao.removeGroup(id, row.id)
+                    store.dao.removeEntry(id, row.id)
+                }
+                Vault.forget(id)
+                Vault.forget(key)
+                prefs.edit().remove(id).apply()
+            }
+        }
+    }
+
+    @Test
     fun timesWalkAndQueuesCorrectedDurationOffline() {
         Assume.assumeTrue(BuildConfig.SERVER_ADDRESS == STAND_ORIGIN)
         val app = compose.activity.application as NeroApp
