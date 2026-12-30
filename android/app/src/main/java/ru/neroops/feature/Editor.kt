@@ -169,7 +169,7 @@ fun EditEntry(
     var values by rememberSaveable {
         mutableStateOf(
             formValues(type, original?.payload ?: kotlinx.serialization.json.JsonObject(emptyMap())).let {
-                if (dose != null) it + ("name" to dose.reminder.name) else it
+                if (dose != null) it + ("name" to dose.initialName) else it
             }
         )
     }
@@ -294,8 +294,9 @@ fun EditEntry(
                             )
                         model.save(p, entry, staged, correcting)
                         // The entry already exists. A scheduler problem must never offer to save it twice.
-                        if (dose != null && values["name"]?.trim() == dose.reminder.name) {
-                            runCatching { reminders.update(p, dose::handle) }
+                        if (dose != null && dose.session == p.session) {
+                            val name = values["name"].orEmpty().trim()
+                            runCatching { reminders.update(p) { dose.handle(it, name) } }
                         }
                         saved()
                     } catch (e: Exception) {

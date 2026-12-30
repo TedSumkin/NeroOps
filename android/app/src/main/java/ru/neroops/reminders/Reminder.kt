@@ -24,6 +24,21 @@ data class Reminder(
         require(runCatching { LocalDateTime.parse(start) }.isSuccess)
     }
 
+    fun edited(
+        title: String,
+        first: String,
+        repeatDaily: Boolean,
+        clock: Clock = Clock.systemDefaultZone(),
+    ): Reminder {
+        require(title.trim().length in 1..200) { "Введите название до 200 знаков." }
+        if (id.isNotEmpty() && first == start && repeatDaily == daily)
+            return copy(name = title.trim())
+        require(LocalDateTime.parse(first).atZone(clock.zone).toInstant() > clock.instant()) {
+            "Выберите время в будущем."
+        }
+        return Reminder(java.util.UUID.randomUUID().toString(), title.trim(), first, repeatDaily, enabled)
+    }
+
     /** Follow local wall time. A gap moves forward and a fold uses the earlier offset. */
     fun at(now: Instant, zone: ZoneId): Occurrence {
         if (!enabled) return Occurrence()

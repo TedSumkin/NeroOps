@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -36,7 +37,13 @@ fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
     var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var choosing by rememberSaveable { mutableStateOf(false) }
-    var dose by remember { mutableStateOf<Dose?>(null) }
+    var dose by rememberSaveable(
+        p.session,
+        saver = Saver<MutableState<Dose?>, String>(
+            save = { state -> state.value?.let { wire.encodeToString(it) } },
+            restore = { mutableStateOf(Dose.restore(p.session, it)) },
+        ),
+    ) { mutableStateOf<Dose?>(null) }
     var editType by rememberSaveable { mutableStateOf<String?>(null) }
     var original by rememberSaveable { mutableStateOf<String?>(null) }
     var petSnapshot by rememberSaveable { mutableStateOf<String?>(null) }

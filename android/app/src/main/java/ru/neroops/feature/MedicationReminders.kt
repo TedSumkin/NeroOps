@@ -21,15 +21,27 @@ import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.*
 import ru.neroops.NeroApp
 import ru.neroops.data.local.Profile
-import ru.neroops.data.local.freshId
+import ru.neroops.data.remote.wire
 import ru.neroops.reminders.*
 
-data class Dose(val reminder: Reminder, val day: String) {
-    fun handle(rows: List<Reminder>) = rows.map { row ->
-        if (row.id == reminder.id && row.at(Instant.now(), ZoneId.systemDefault()).due == day)
-            row.copy(handled = day)
-        else row
+@kotlinx.serialization.Serializable
+data class Dose(
+    val session: String,
+    val id: String,
+    @kotlinx.serialization.Transient val initialName: String = "",
+    val day: String,
+) {
+    companion object {
+        fun restore(session: String, saved: String) =
+            wire.decodeFromString<Dose>(saved).takeIf { it.session == session }
     }
+
+    fun handle(rows: List<Reminder>, name: String, clock: Clock = Clock.systemDefaultZone()) =
+        rows.map { row ->
+            if (row.id == id && row.name == name && row.at(clock.instant(), clock.zone).due == day)
+                row.copy(handled = day)
+            else row
+        }
 }
 
 @Composable
@@ -68,11 +80,10 @@ private fun ReminderForm(item: Reminder, close: () -> Unit, save: (Reminder) -> 
         confirmButton = {
             TextButton(
                 onClick = {
-                    when {
-                        title.trim().length !in 1..200 -> error = "Введите название до 200 знаков."
-                        start.atZone(ZoneId.systemDefault()).toInstant() <= Instant.now() ->
-                            error = "Выберите время в будущем."
-                        else -> save(Reminder(freshId(), title.trim(), start.toString(), daily))
+                    try {
+                        save(item.edited(title, start.toString(), daily))
+                    } catch (invalid: IllegalArgumentException) {
+                        error = invalid.message
                     }
                 }
             ) {
@@ -171,10 +182,12 @@ fun MedicationReminders(p: Profile, record: (Dose) -> Unit) {
                             item.start.takeLast(5)
                     )
                     state.due?.let {
-                        val dose = Dose(item, it)
+                        val dose = Dose(p.session, item.id, item.name, it)
                         Text("Напоминание за " + LocalDate.parse(it).format(dayFormat))
                         Button(onClick = { record(dose) }) { Text("Записать приём") }
-                        TextButton(onClick = { scope.launch { sync(dose::handle) } }) {
+                        TextButton(
+                            onClick = { scope.launch { sync { dose.handle(it, item.name) } } }
+                        ) {
                             Text("Скрыть без записи")
                         }
                     }
@@ -206,7 +219,17 @@ fun MedicationReminders(p: Profile, record: (Dose) -> Unit) {
     draft?.let { original ->
         ReminderForm(original, { draft = null }) { saved ->
             scope.launch {
-                sync { list -> list.filter { it.id != original.id } + saved }
+                sync { list ->
+                    // Keep a delivery that may have happened while the editor was open.
+                    if (original.id.isEmpty()) list + saved
+                    else list.map { row ->
+                        when {
+                            row.id != original.id -> row
+                            row.id == saved.id -> row.copy(name = saved.name)
+                            else -> saved.copy(enabled = row.enabled)
+                        }
+                    }
+                }
                 if (!error) draft = null
             }
         }
