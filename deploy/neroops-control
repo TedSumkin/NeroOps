@@ -26,7 +26,14 @@ case "$action" in
             "$container")
         case "$mounts" in
             "/srv/neroops-vault/data /srv/neroops-vault/scratch")
-                /usr/local/sbin/neroops-vault check ;;
+                mode=$(docker inspect --type container --format \
+                    '{{range .Config.Env}}{{if eq (index (split . "=") 0) "NEROOPS_ACCOUNT_ORIGIN"}}accounts{{end}}{{end}}' \
+                    "$container")
+                case "$mode" in
+                    "") /usr/local/sbin/neroops-vault check-owner ;;
+                    accounts) /usr/local/sbin/neroops-vault check-accounts ;;
+                    *) exit 1 ;;
+                esac ;;
             "/srv/neroops/data /srv/neroops/scratch")
                 test ! -e /var/lib/neroops-vault/active ;;
             *) exit 1 ;;

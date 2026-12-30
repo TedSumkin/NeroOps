@@ -126,8 +126,8 @@ install -m 0644 neroops-vault.service neroops-backup.service neroops-backup.time
 umask 022
 python3 -m venv /opt/neroops-backup/.venv
 /opt/neroops-backup/.venv/bin/python -m pip install 'pyrage>=1.4,<2'
-setpriv --reuid 10001 --regid 10001 --clear-groups /opt/neroops-backup/.venv/bin/python -I /opt/neroops-backup/backup.py --help
-setpriv --reuid 10001 --regid 10001 --clear-groups test -r /etc/neroops/recipient.txt
+env -u HOME setpriv --reuid 10001 --regid 10001 --clear-groups /opt/neroops-backup/.venv/bin/python -I /opt/neroops-backup/backup.py --help
+env -u HOME setpriv --reuid 10001 --regid 10001 --clear-groups test -r /etc/neroops/recipient.txt
 systemctl daemon-reload
 cd /opt/neroops
 docker compose -f compose.vps.yaml -f compose.vault.yaml config --quiet
@@ -137,7 +137,9 @@ docker compose -f compose.vps.yaml -f compose.vault.yaml config --quiet
    Каталог Compose `/opt/neroops` с `.env` остаётся закрытым для UID 10001
    (root, права 0700). В Ubuntu с Python 3.14 нужен пакет venv соответствующей
    версии. Если пользователь 10001 не записан в passwd, используются числовые
-   User и Group без выдачи доступа к интерактивной оболочке. На Маке запустите
+   User и Group без выдачи доступа к интерактивной оболочке. Проверки выше
+   исключают HOME. Служба получает путь к публичному ключу через `--recipient`,
+   поэтому каталог пользователя ей не требуется. На Маке запустите
    `python3 scripts/vps-vault.py init`. Утилита создаёт исключительно новый
    файл `/var/lib/neroops-vault/volume.luks`, открывает отображение и проверяет
    UUID LUKS2 и исходный loop-файл перед созданием ext4. На непустой каталог
@@ -164,7 +166,7 @@ cd /opt/neroops-backup
 
 ~~~sh
 /usr/local/sbin/neroops-vault stage
-/usr/local/sbin/neroops-vault check
+/usr/local/sbin/neroops-vault check-owner
 systemctl start neroops-vault.service
 docker inspect --format '{{.HostConfig.RestartPolicy.Name}} {{range .Mounts}}{{.Source}} {{end}}' neroops-neroops-1
 systemctl start neroops-backup.service
@@ -177,6 +179,19 @@ systemctl enable --now neroops-backup.timer
    свободного места и срока хранения. Локальная копия на том же VPS не переживёт
    потерю диска. Согласуйте удаление прежних открытых файлов, архивов и снимков
    провайдера после приёмки. Обычное удаление не гарантирует стирание блоков SSD.
+
+### Проверка режима перед запуском
+
+Служба с `compose.vps.yaml` запускает личный дневник. Её проверка
+`check-owner` (также `check`) требует рабочую `neroops.sqlite3` с питомцем
+в таблице `pets`. Для конфигурации с `NEROOPS_ACCOUNT_ORIGIN` укажите
+`check-accounts` в `ExecStartPre` вместе с настройкой соответствующих файлов
+Compose в `ExecStart` и `ExecStop`. Проверяется база `accounts.sqlite3` с
+таблицей `users`. Команда ограниченного ключа определяет режим по настройке
+контейнера. Перед резервным копированием `check-backup` проверяет все
+присутствующие корневые базы и допускает том с одним реестром аккаунтов.
+При отсутствии ожидаемой базы, пустом личном дневнике без профиля или
+повреждении SQLite остановитесь и проверьте источник данных до перезапуска.
 
 ### Перезагрузка, закрытие и смена ключа
 

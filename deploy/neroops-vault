@@ -79,7 +79,41 @@ def volume():
     require(mapping_matches() and mounted_here(), "Expected the mounted NeroOps LUKS2 volume")
 
 
-def check():
+def validate_database(path, table):
+    require(path.is_file() and not path.is_symlink(), "Missing database or unexpected link")
+    require(path.stat().st_size and path.stat().st_dev == MOUNT.stat().st_dev, "Invalid database")
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = path.with_name(path.name + suffix)
+        require(not sidecar.is_symlink(), "Unexpected database sidecar link")
+    # Do not create root-owned sidecars during a cold start. Include committed
+    # WAL frames when the owner stopped without checkpointing.
+    uri = path.as_uri() + "?mode=ro"
+    if not Path(f"{path}-wal").exists() and not Path(f"{path}-journal").exists():
+        uri += "&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA temp_store=MEMORY")
+        require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Bad DB")
+        require(not db.execute("PRAGMA foreign_key_check").fetchone(), "Bad references")
+        require(
+            db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone(),
+            "Unexpected schema",
+        )
+        if table == "pets":
+            require(
+                db.execute(
+                    "SELECT 1 FROM pets WHERE id IS NOT NULL AND id != '' LIMIT 1"
+                ).fetchone(),
+                "Missing owner pet",
+            )
+        else:
+            db.execute("SELECT id FROM users LIMIT 1")
+
+
+def check(mode="owner"):
+    require(mode in ("owner", "accounts", "backup"), "Unknown diary mode")
     volume()
     for name in ("data", "scratch"):
         path = MOUNT / name
@@ -90,12 +124,14 @@ def check():
             and not path.is_mount(),
             "Unexpected data or scratch directory",
         )
-    databases = [MOUNT / "data" / name for name in ("neroops.sqlite3", "accounts.sqlite3")]
-    require(any(path.is_file() for path in databases), "Missing diary or registry")
-    for path in databases:
-        require(not path.is_symlink(), "Unexpected database link")
-        if path.exists():
-            require(path.is_file() and path.stat().st_size, "Missing database")
+    diary = MOUNT / "data/neroops.sqlite3"
+    registry = MOUNT / "data/accounts.sqlite3"
+    if mode == "backup":
+        require(diary.is_file() or registry.is_file(), "Missing diary or registry")
+    if mode == "owner" or (mode == "backup" and os.path.lexists(diary)):
+        validate_database(diary, "pets")
+    if mode == "accounts" or (mode == "backup" and os.path.lexists(registry)):
+        validate_database(registry, "users")
 
 
 def preflight(key):
@@ -209,18 +245,7 @@ def stage():
         databases = list(copy.rglob("*.sqlite3"))
         require(copy / "neroops.sqlite3" in databases, "No owner database")
         for path in databases:
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-                db.execute("PRAGMA trusted_schema=OFF")
-                db.execute("PRAGMA temp_store=MEMORY")
-                require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Bad DB")
-                require(not db.execute("PRAGMA foreign_key_check").fetchone(), "Bad references")
-                table = "users" if path.name == "accounts.sqlite3" else "pets"
-                require(
-                    db.execute(
-                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
-                    ).fetchone(),
-                    "Unexpected schema",
-                )
+            validate_database(path, "users" if path.name == "accounts.sqlite3" else "pets")
         fix_owner(copy)
         for path in copy.rglob("*"):
             fix_owner(path)  # includes any WAL sidecars created by the check
@@ -242,8 +267,14 @@ def main():
         "rotate": rotate,
         "stage": stage,
         "check": check,
+        "check-owner": check,
+        "check-accounts": check,
+        "check-backup": check,
     }
-    require(len(sys.argv) == 2 and sys.argv[1] in actions, "Use init|unlock|rotate|stage|check")
+    require(
+        len(sys.argv) == 2 and sys.argv[1] in actions,
+        "Use init|unlock|rotate|stage|check[-owner|-accounts|-backup]",
+    )
     STATE.mkdir(mode=0o700, exist_ok=True)
     info = STATE.lstat()
     require(
@@ -258,7 +289,9 @@ def main():
             fcntl.flock(control, fcntl.LOCK_EX)
         lock = stack.enter_context((STATE / "lock").open("a"))
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if action in (stage, check):
+        if action == check:
+            check(sys.argv[1].partition("-")[2] or "owner")
+        elif action == stage:
             action()
         else:
             action(sys.stdin.buffer.read(129))
