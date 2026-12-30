@@ -34,7 +34,7 @@ def vault(tmp_path, monkeypatch):
     v.mounted = False
     v.running = False
     v.reject = None
-    v.uid = os.getuid()
+    v.allow_backup_access = lambda: None
 
     def fake_run(*args, key=None, new_key=None):
         command = " ".join(str(a) for a in args)
@@ -117,6 +117,7 @@ def test_stage_requires_stopped_owner_valid_db_and_exact_mount(vault):
     (vault.OLD / "attachments").mkdir()
     (vault.OLD / "attachments/proof").write_bytes(KEY)
     vault.stage()
+    assert (vault.STATE / "active").is_file()
     vault.check()
     assert (vault.MOUNT / "data/attachments/proof").read_bytes() == KEY
     assert (vault.OLD / "attachments/proof").read_bytes() == KEY
@@ -191,7 +192,7 @@ def test_scoped_key_cannot_start_an_unchecked_mount(tmp_path, path, allow):
             + {
                 "deny": "exit 1\n",
                 "docker": f"""case "$*" in
-*Mounts*) echo '{path}' ;;
+*Mounts*) echo '{path} {Path(path).parent}/scratch' ;;
 inspect*) echo '{"0" * 64} neroops/neroops' ;;
 esac
 """,
@@ -202,6 +203,10 @@ esac
     result = subprocess.run(["sh", local], env=env, capture_output=True)
     assert (result.returncode == 0) == allow
     assert ("docker start" in (tmp_path / "trace").read_text()) == allow
+    if allow:
+        (tmp_path / "vault").mkdir()
+        (tmp_path / "vault/active").touch()
+        assert subprocess.run(["sh", local], env=env, capture_output=True).returncode != 0
 
 
 def test_mac_unlock_uses_only_admin_key_stdin_and_disallows_weak_permissions(tmp_path):
@@ -223,3 +228,18 @@ def test_mac_unlock_uses_only_admin_key_stdin_and_disallows_weak_permissions(tmp
     assert key.read_bytes() == (tmp_path / "secret").read_bytes()
     key.chmod(0o644)
     assert subprocess.run([*cmd, "unlock"], env=env).returncode != 0
+
+
+def test_offsite_backup_unit_has_no_private_key_and_runs_without_root():
+    unit = (ROOT / "deploy/neroops-backup.service").read_text()
+    assert "User=10001" in unit and "Group=10001" in unit
+    assert "ExecStartPre=+/usr/local/sbin/neroops-vault check" in unit
+    assert "--recipient /etc/neroops/recipient.txt" in unit and "--identity" not in unit
+
+
+def test_recovery_to_an_accounts_only_volume(vault):
+    vault.initialize(KEY)
+    (vault.MOUNT / "data").mkdir()
+    (vault.MOUNT / "scratch").mkdir()
+    (vault.MOUNT / "data/accounts.sqlite3").write_bytes(b"fixture")
+    vault.check()

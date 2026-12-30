@@ -21,6 +21,16 @@ test "${#container}" -eq 64
 
 case "$action" in
     start)
+        mounts=$(docker inspect --type container --format \
+            '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}} {{range .Mounts}}{{if eq .Destination "/scratch"}}{{.Source}}{{end}}{{end}}' \
+            "$container")
+        case "$mounts" in
+            "/srv/neroops-vault/data /srv/neroops-vault/scratch")
+                /usr/local/sbin/neroops-vault check ;;
+            "/srv/neroops/data /srv/neroops/scratch")
+                test ! -e /var/lib/neroops-vault/active ;;
+            *) exit 1 ;;
+        esac
         docker start "$container" >/dev/null
         for i in $(seq 1 30); do
             if curl -fsS --max-time 2 http://127.0.0.1:18000/api/v1/health >/dev/null 2>&1; then
