@@ -265,6 +265,7 @@ fun Journal(
     open: (Entry) -> Unit,
     sync: () -> Unit,
     signIn: () -> Unit,
+    recordDose: (Dose) -> Unit,
 ) {
     var type by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -362,6 +363,7 @@ fun Journal(
         if (!history) {
             if (p.writable) {
                 item { WalkTimer(p, state.walk, model) }
+                item { MedicationReminders(p, recordDose) }
                 item {
                     Column(
                         Modifier.fillMaxWidth(),
