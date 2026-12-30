@@ -200,3 +200,78 @@ for (const scenario of ["delayed", "failed", "deleted", "created", "queued"] as 
     await expect(page.getByText("Симптомы после кормления")).toHaveCount(0);
   });
 }
+
+test.describe("diary time zone", () => {
+  test.use({ timezoneId: "UTC" });
+
+  test("keeps Moscow dates and missing days offline, after restart and on summary failure", async ({ page, context }) => {
+    await page.clock.setFixedTime(new Date("2026-01-02T22:00:00Z"));
+    const entries = [
+      "2026-01-02T20:59:59Z", // Outside January 3 in Moscow.
+      "2026-01-02T21:30:00Z",
+      "2026-01-04T00:00:00Z", // January 4 in Moscow.
+    ].map((occurred_at, index) => ({
+      id: String(index), pet_id: "pet", type: "weight", note: null,
+      occurred_at, payload: { weight_kg: 24 + index }, attachments: [],
+    }));
+    let unavailable = false;
+    let summaryFailure = false;
+    await page.route("**/api/v1/**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/auth/status")) return route.fulfill({ json: { enabled: false } });
+      if (unavailable) return route.abort("connectionrefused");
+      if (url.pathname.endsWith("/bootstrap")) return route.fulfill({ json: {
+        pet: { id: "pet", name: "Неро", species: "dog", breed: null, birth_date: null },
+        entry_types: [], recent_entries: entries, timezone: "Europe/Moscow",
+        server_time: new Date().toISOString(),
+      } });
+      if (url.pathname.endsWith("/entries")) return route.fulfill({ json: { items: entries, total: 3 } });
+      if (url.pathname.endsWith("/reports/health")) return route.fulfill({ status: 503 });
+      if (url.pathname.endsWith("/reports/summary")) {
+        if (summaryFailure) return route.fulfill({ status: 503 });
+        return route.fulfill({ json: {
+          from_date: url.searchParams.get("from"), to_date: url.searchParams.get("to"),
+          total_entries: 1, counts_by_type: { weight: 1 }, symptom_counts: {}, average_scores: {},
+          daily_counts: [{ date: "2026-01-03", count: 1 }],
+          weight_series: [{ occurred_at: entries[1].occurred_at, weight_kg: 25 }],
+        } });
+      }
+      return route.fulfill({ json: { status: "ok" } });
+    });
+
+    const report = page.getByRole("button", { name: "Отчёты" });
+    const start = page.getByLabel("С", { exact: true });
+    const end = page.getByLabel("По", { exact: true });
+    const assertJanuaryThird = async () => {
+      await expect(page.locator(".report-lead strong")).toHaveText("1");
+      await expect(page.locator(".weight-list")).toContainText("25 кг");
+      await expect(page.locator(".weight-list")).toContainText("00:30");
+      await expect(page.locator(".bar-column span")).toHaveText("3");
+      await expect(page.getByRole("region", { name: "Дни без записей" })).toContainText("0 из 1");
+    };
+    await page.goto("/");
+    await report.click();
+    await expect(start).toHaveValue("2025-12-04");
+    await expect(end).toHaveValue("2026-01-03");
+    await start.fill("2026-01-03");
+    await assertJanuaryThird();
+    await context.setOffline(true);
+    await expect(page.getByText(/Аналитика здоровья требует связи/)).toBeVisible();
+    await assertJanuaryThird();
+
+    // The dev server still serves the app shell, but the diary is unreachable.
+    unavailable = true;
+    await context.setOffline(false);
+    await page.reload();
+    await report.click();
+    await expect(page.getByText(/Аналитика здоровья требует связи/)).toBeVisible();
+    await expect(end).toHaveValue("2026-01-03");
+    await start.fill("2026-01-03");
+    await assertJanuaryThird();
+    unavailable = false;
+    summaryFailure = true;
+    await page.getByRole("button", { name: "Офлайн" }).click();
+    await expect(page.getByText(/Не удалось загрузить сводку/)).toBeVisible();
+    await assertJanuaryThird();
+  });
+});
