@@ -121,6 +121,32 @@ class Store(val db: DiaryDb) {
         }
     }
 
+    private suspend fun checkWalk(p: Profile, expected: WalkDraft?) {
+        require(current(p).writable) { UPDATE_REQUIRED }
+        require(dao.walk(p.id) == expected) { "Прогулка уже изменилась" }
+    }
+
+    suspend fun startWalk(p: Profile, now: Long) = db.withTransaction {
+        checkWalk(p, null)
+        dao.saveWalk(WalkDraft(p.id, freshId(), now))
+    }
+
+    suspend fun stopWalk(p: Profile, draft: WalkDraft, now: Long) = db.withTransaction {
+        checkWalk(p, draft)
+        dao.saveWalk(draft.stop(now))
+    }
+
+    suspend fun discardWalk(p: Profile, draft: WalkDraft) = db.withTransaction {
+        checkWalk(p, draft)
+        dao.removeWalk(draft)
+    }
+
+    suspend fun saveWalk(p: Profile, draft: WalkDraft, minutes: Int) = db.withTransaction {
+        checkWalk(p, draft)
+        create(p.id, draft.entry(p.petId, minutes))
+        dao.removeWalk(draft)
+    }
+
     suspend fun create(p: String, entry: Entry, files: List<PendingFile> = emptyList()) =
         db.withTransaction {
             entry.checked(writable(p).petId)

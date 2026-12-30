@@ -20,6 +20,7 @@ import {
   setMeta,
 } from "./db";
 import { entryDefinitions, entryOrder, type EntryField } from "./entryConfig";
+import { WalkTimer } from "./WalkTimer";
 import { QueueReview } from "./QueueReview";
 import type { Entry, EntryType, HealthReport, Pet, QueuedFile, Summary, SyncStatus } from "./types";
 import {
@@ -226,6 +227,9 @@ function EntryCard({
           <time>{formatDateTime(entry.occurred_at)}</time>
         </div>
         <p className="entry-summary">{payloadSummary(entry)}</p>
+        {entry.type === "walk" && typeof entry.payload.ended_at === "string" && (
+          <p className="entry-note">Окончание · {formatDateTime(entry.payload.ended_at)}</p>
+        )}
         {entry.note && entry.type !== "note" && <p className="entry-note">{entry.note}</p>}
         {entry.attachments.length > 0 && (
           <div className="attachment-strip">
@@ -391,10 +395,14 @@ function EntryForm({
 
       if (editing) {
         if (!navigator.onLine) throw new Error("Редактирование сохранённой записи требует сети");
+        const start = occurredAt === toLocalDateTimeInput(new Date(editing.occurred_at))
+          ? editing.occurred_at
+          : new Date(occurredAt).toISOString();
+        if (type === "walk" && typeof payload.ended_at === "string" && Date.parse(start) > Date.parse(payload.ended_at)) {
+          throw new Error("Начало прогулки позже её окончания.");
+        }
         const updated = await updateEntry(editing.id, {
-          occurred_at: occurredAt === toLocalDateTimeInput(new Date(editing.occurred_at))
-            ? editing.occurred_at
-            : new Date(occurredAt).toISOString(),
+          occurred_at: start,
           note: note || null,
           payload,
         }, editing.version);
@@ -511,7 +519,11 @@ function EntryForm({
 function TodayView({
   entries,
   onAdd,
+  petId,
+  onWalkSaved,
 }: {
+  petId: string;
+  onWalkSaved: () => void;
   entries: Entry[];
   onAdd: (type: EntryType) => void;
 }) {
@@ -540,6 +552,7 @@ function TodayView({
         <div className="hero-orbit">N</div>
       </section>
 
+      <WalkTimer key={petId} petId={petId} onSaved={onWalkSaved} />
       <QuickActions onSelect={onAdd} />
 
       <section>
@@ -1042,6 +1055,24 @@ export default function App() {
     if (cachedPet) setPet(cachedPet);
   }, []);
 
+  // Keep history and the queue badge current even when Today is not mounted.
+  const walkChannel = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (!pet?.id) return;
+    if ("BroadcastChannel" in window) {
+      walkChannel.current = new BroadcastChannel(`neroops-walk:${pet.id}`);
+      walkChannel.current.onmessage = ({ data }) => {
+        if (data === "saved" || data === "synced") void loadLocal();
+      };
+    }
+    window.addEventListener("focus", loadLocal);
+    return () => {
+      window.removeEventListener("focus", loadLocal);
+      walkChannel.current?.close();
+      walkChannel.current = null;
+    };
+  }, [pet?.id, loadLocal]);
+
   const runSync = useCallback(async () => {
     if (!navigator.onLine) {
       setOnline(false);
@@ -1111,6 +1142,14 @@ export default function App() {
     await synchronize();
   };
 
+  const walkSaved = async () => {
+    const channel = walkChannel.current;
+    channel?.postMessage("saved");
+    await loadLocal();
+    await synchronize();
+    if (channel === walkChannel.current) channel?.postMessage("synced");
+  };
+
   const removeEntry = async (entry: Entry) => {
     if (!window.confirm("Удалить эту запись?")) return;
     if (entry.sync_status && entry.sync_status !== "synced") {
@@ -1144,7 +1183,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <Header pet={pet} pendingCount={pendingCount} online={online} onSync={synchronize} />
-      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} />}
+      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} petId={pet.id} onWalkSaved={walkSaved} />}
       {tab === "history" && (
         <HistoryView
           entries={entries}

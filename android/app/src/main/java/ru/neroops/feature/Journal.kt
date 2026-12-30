@@ -21,6 +21,7 @@ import androidx.compose.ui.window.Dialog
 import java.time.*
 import java.time.format.DateTimeFormatter
 import ru.neroops.DiaryState
+import ru.neroops.DiaryViewModel
 import ru.neroops.R
 import ru.neroops.data.local.*
 import ru.neroops.data.remote.*
@@ -222,9 +223,15 @@ private fun LazyListScope.timeline(
     item { Spacer(Modifier.height(10.dp)) }
 }
 
+internal fun Entry.matchesHistory(query: String, zone: String): Boolean =
+    query.isBlank() ||
+        listOf(title(), note.orEmpty(), details(zone).joinToString { it.second })
+            .any { it.contains(query.trim(), ignoreCase = true) }
+
 @Composable
 fun Journal(
     state: DiaryState,
+    model: DiaryViewModel,
     p: Profile,
     history: Boolean,
     day: LocalDate,
@@ -253,13 +260,7 @@ fun Journal(
                     (type == null || type == entry.type) &&
                         (from == null || event >= LocalDate.parse(from)) &&
                         (until == null || event <= LocalDate.parse(until)) &&
-                        (query.isBlank() ||
-                            listOf(
-                                    entry.title(),
-                                    entry.note.orEmpty(),
-                                    entry.details().joinToString { it.second },
-                                )
-                                .any { it.contains(query.trim(), ignoreCase = true) })
+                        entry.matchesHistory(query, p.zone)
             }
         }
     val ops =
@@ -334,7 +335,8 @@ fun Journal(
         }
         item { SyncNotice(p, state, sync, signIn) }
         if (!history) {
-            if (p.writable)
+            if (p.writable) {
+                item { WalkTimer(p, state.walk, model) }
                 item {
                     Column(Modifier.fillMaxWidth()) {
                         Text("Записать", style = MaterialTheme.typography.titleLarge)
@@ -344,6 +346,7 @@ fun Journal(
                         }
                     }
                 }
+            }
             item {
                 Row(
                     Modifier.padding(vertical = 4.dp),

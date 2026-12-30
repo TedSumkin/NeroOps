@@ -4,6 +4,12 @@ import { queuedEntry, resolveReview } from "./db";
 import { entryDefinitions } from "./entryConfig";
 import type { Entry, QueueItem } from "./types";
 
+function walkEnd(value: string) {
+  // The server may return microseconds. Preserve them when comparing two versions.
+  const fraction = value.match(/\.\d+/)?.[0] ?? "";
+  return new Date(value).toLocaleString("ru-RU") + fraction;
+}
+
 function Variant({ title, entry, files }: { title: string; entry: Entry | null; files: string[] }) {
   const kind = entry && entryDefinitions[entry.type];
   return (
@@ -12,6 +18,12 @@ function Variant({ title, entry, files }: { title: string; entry: Entry | null; 
       {entry && kind ? (
         <>
           <p>{kind.label} · {new Date(entry.occurred_at).toLocaleString("ru-RU")}</p>
+          {entry.type === "walk" && typeof entry.payload.ended_at === "string" && (
+            <div>
+              <strong>Окончание прогулки</strong> ·{" "}
+              <time dateTime={entry.payload.ended_at}>{walkEnd(entry.payload.ended_at)}</time>
+            </div>
+          )}
           {kind.fields.map((field) => {
             const value = entry.payload[field.name];
             if (value == null || value === "" || (Array.isArray(value) && !value.length)) return null;
