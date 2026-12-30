@@ -131,21 +131,50 @@ def configure_proxy(work: Path, password: str) -> None:
     )
 
 
+class StandStarting(Exception):
+    """The proxy is listening, but the isolated API is not accepting requests yet."""
+
+
 def check_stand(work: Path, password: str) -> None:
     context = ssl.create_default_context(cafile=str(work / "res/raw/stand_ca.pem"))
     basic = b64encode(f"tester:{password}".encode()).decode()
     for path in ("health", "bootstrap", "entries/ids"):
         connection = http.client.HTTPSConnection(HOST, HTTPS_PORT, context=context, timeout=3)
-        connection.request("GET", f"/api/v1/{path}", headers={"Authorization": f"Basic {basic}"})
-        response = connection.getresponse()
-        if response.status != 200:
-            raise RuntimeError(f"Stand {path} returned {response.status}")
-        data = json.load(response)
+        with contextlib.closing(connection):
+            connection.request(
+                "GET", f"/api/v1/{path}", headers={"Authorization": f"Basic {basic}"}
+            )
+            response = connection.getresponse()
+            if response.status in {502, 503, 504}:
+                raise StandStarting(f"Stand {path} returned {response.status}")
+            if response.status != 200:
+                raise RuntimeError(f"Stand {path} returned {response.status}")
+            data = json.load(response)
+        if path == "health" and data.get("status") != "ok":
+            raise RuntimeError("Unexpected health response")
         if path == "bootstrap" and not data["capabilities"]["require_if_match"]:
             raise RuntimeError("This server does not enforce version checks")
         if path == "entries/ids" and data != []:
             raise RuntimeError("The test diary must start empty")
-        connection.close()
+
+
+def wait_for_stand(work: Path, password: str, processes: list[subprocess.Popen]) -> None:
+    deadline = time.monotonic() + 35
+    while True:
+        if any(p.poll() is not None for p in processes):
+            raise RuntimeError("The test stand stopped during initialization")
+        try:
+            check_stand(work, password)
+        except (StandStarting, ConnectionError, TimeoutError) as error:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The test endpoint did not start") from error
+            time.sleep(0.25)
+            continue
+        if any(p.poll() is not None for p in processes):
+            raise RuntimeError("The test stand stopped during initialization")
+        if not (work / "diary/neroops.sqlite3").is_file():
+            raise RuntimeError("Missing isolated test diary")
+        return
 
 
 def main() -> None:
@@ -186,26 +215,10 @@ def main() -> None:
                 cwd=ROOT,
             )
         )
-        for _ in range(100):
-            if processes[0].poll() is not None:
-                raise RuntimeError("Could not bind the stand backend")
-            if (work / "diary/neroops.sqlite3").exists():
-                time.sleep(0.5)
-                break
-            time.sleep(0.1)
         processes.append(
             subprocess.Popen(["nginx", "-p", str(work), "-c", str(work / "nginx.conf")])
         )
-        for _ in range(60):
-            if any(p.poll() is not None for p in processes):
-                raise RuntimeError("The test stand stopped during initialization")
-            try:
-                check_stand(work, password)
-                break
-            except (ConnectionRefusedError, OSError):
-                time.sleep(0.2)
-        else:
-            raise RuntimeError("The test endpoint did not start")
+        wait_for_stand(work, password, processes)
         (work / "ready").touch(mode=0o600)
         print(
             f"Ready: https://{HOST}:{HTTPS_PORT} • isolated empty diary • PID {os.getpid()}",

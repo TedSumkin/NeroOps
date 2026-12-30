@@ -1111,6 +1111,22 @@ function Navigation({ active, onChange, onAdd }: {
 }
 
 export default function App() {
+  const [storageError, setError] = useState("");
+  useEffect(() => {
+    const report = (event: Event) => setError((event as CustomEvent<string>).detail);
+    window.addEventListener("neroops-storage-error", report);
+    return () => window.removeEventListener("neroops-storage-error", report);
+  }, []);
+  if (storageError) return (
+    <main className="app-shell">
+      <p role="alert">{storageError}</p>
+      <button className="primary-button" onClick={() => location.reload()}>Повторить</button>
+    </main>
+  );
+  return <Diary />;
+}
+
+function Diary() {
   const [tab, setTab] = useState<Tab>("today");
   const [pet, setPet] = useState<Pet>();
   const [timeZone, setTimeZone] = useState<string>();

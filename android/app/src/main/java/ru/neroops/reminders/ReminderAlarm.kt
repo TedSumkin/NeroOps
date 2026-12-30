@@ -6,6 +6,12 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.AtomicFile
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.await
 import java.time.Clock
 import java.time.Instant
 import kotlinx.coroutines.*
@@ -73,14 +79,34 @@ class ReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (!accepts(intent.action)) return
+        val app = context.applicationContext as NeroApp
         val result = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
-            try {
-                (context.applicationContext as NeroApp).reminders.refresh()
-            } finally {
-                result.finish()
-            }
+            dispatchReminder(
+                refresh = { if (app.awaitStorage()) app.reminders.refresh() },
+                enqueue = {
+                    WorkManager.getInstance(app)
+                        .enqueueUniqueWork(
+                            "neroops.reminder.refresh",
+                            ExistingWorkPolicy.APPEND_OR_REPLACE,
+                            OneTimeWorkRequestBuilder<ReminderRefreshWorker>().build(),
+                        )
+                        .await()
+                },
+                finish = result::finish,
+            )
         }
+    }
+}
+
+/** No network constraint or diary data. Resolve the active profile after migration. */
+class ReminderRefreshWorker(context: Context, params: WorkerParameters) :
+    CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as NeroApp
+        if (!app.awaitStorage()) return Result.failure()
+        app.reminders.refresh()
+        return Result.success()
     }
 }
 

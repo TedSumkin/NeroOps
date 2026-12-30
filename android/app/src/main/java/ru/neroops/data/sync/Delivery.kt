@@ -1,17 +1,16 @@
 package ru.neroops.data.sync
 
-import java.io.File
 import java.io.IOException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
-import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import ru.neroops.data.local.*
 import ru.neroops.data.remote.*
 import ru.neroops.feature.sameContent
 
 data class Confirmation(val entry: Entry? = null, val pet: Pet? = null)
 
-data class Upload(val metadata: PendingFile, val source: () -> File)
+data class Upload(val metadata: PendingFile, val source: () -> ByteArray)
 
 private fun conflict(entry: Entry? = null): Nothing {
     throw ApiProblem(
@@ -72,7 +71,7 @@ private suspend fun sendFile(
         MultipartBody.Part.createFormData(
             "file",
             file.name,
-            source.asRequestBody(file.mime.toMediaType()),
+            source.toRequestBody(file.mime.toMediaType()),
         )
     val receipt = api.upload(op.target, tag(op.baseVersion), file.id, part).checkedBody()
     if (receipt.id != file.id || !receipt.sha256.equals(file.sha, true)) conflict()

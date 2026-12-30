@@ -122,7 +122,7 @@ class SyncTest {
         try {
             val store = Store(db)
             store.activate(profile, diary())
-            val files = PrivateFiles(dir)
+            val files = PrivateFiles(dir, javax.crypto.KeyGenerator.getInstance("AES").generateKey())
             test(store, files, SyncEngine(store, files))
         } finally {
             db.close()

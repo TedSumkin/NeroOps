@@ -28,7 +28,7 @@ class ExportTest {
         extra: Boolean = false,
         exercises: List<Exercise>? = null,
     ) {
-        ZipOutputStream(file.outputStream()).use { out ->
+        ZipOutputStream(TemporaryFiles.output(file)).use { out ->
             fun add(name: String, text: String) {
                 out.putNextEntry(ZipEntry(name))
                 out.write(text.toByteArray())
@@ -49,11 +49,38 @@ class ExportTest {
     }
 
     @Test
+    fun cacheUsesSeekableAuthenticatedEncryptionAndRejectsSubstitution() {
+        val first = File.createTempFile("cache", ".bin")
+        val second = File.createTempFile("cache", ".bin")
+        val payload = ByteArray(2_100_111) { (it % 251).toByte() }
+        try {
+            TemporaryFiles.output(first).use { it.write(payload) }
+            assertFalse(first.readBytes().copyOf(64).contentEquals(payload.copyOf(64)))
+            assertArrayEquals(payload, TemporaryFiles.input(first).use { it.readBytes() })
+            TemporaryFiles.channel(first).use { channel ->
+                assertEquals(payload.size.toLong(), channel.size())
+                val tail = java.nio.ByteBuffer.allocate(10)
+                channel.position(payload.size - 10L)
+                assertEquals(10, channel.read(tail))
+                assertArrayEquals(payload.takeLast(10).toByteArray(), tail.array())
+            }
+            second.writeBytes(first.readBytes())
+            assertTrue(runCatching { TemporaryFiles.input(second).use { it.readBytes() } }.isFailure)
+            first.writeBytes(first.readBytes().also { it[200] = it[200].inc() })
+            assertTrue(runCatching { TemporaryFiles.input(first).use { it.readBytes() } }.isFailure)
+        } finally {
+            first.delete()
+            second.delete()
+        }
+    }
+
+    @Test
     fun catalogueExportBelongsToTheRequestedPetAndIncludesOnlyVideoLinks() {
         val file = File.createTempFile("exercises", ".zip")
         try {
             val row = Exercise(freshId(), sample.pet.id, "Рядом", listOf("https://example.org/v"), 1)
             zip(file, exercises = listOf(row))
+            assertFalse(file.readBytes().decodeToString().contains("exercises.json"))
             assertEquals(2, verifyExport(file, sample.pet.id))
             for (bad in listOf(
                 listOf(row, row),
