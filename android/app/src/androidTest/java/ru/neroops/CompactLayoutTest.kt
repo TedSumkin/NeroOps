@@ -14,6 +14,8 @@ import java.time.LocalTime
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import ru.neroops.feature.DiaryBar
+import ru.neroops.feature.Tab
 import ru.neroops.feature.NeroTheme
 import ru.neroops.feature.TimeField
 
@@ -36,5 +38,27 @@ class CompactLayoutTest {
         date.assertHasClickAction().assertHeightIsAtLeast(48.dp)
         time.assertHasClickAction().assertHeightIsAtLeast(48.dp)
         assertTrue(date.fetchSemanticsNode().boundsInRoot.bottom <= time.fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test
+    fun enlargedNavigationKeepsAllFourTabsAndTheAddActionReachable() {
+        var selected: Tab? = null
+        var added = false
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.6f)) {
+                NeroTheme {
+                    Box(Modifier.width(320.dp)) {
+                        DiaryBar(Tab.TODAY, { selected = it }, { added = true })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Сегодня").assertIsSelected()
+        for (tab in Tab.entries) {
+            compose.onNodeWithText(tab.title).assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+            compose.runOnIdle { assertTrue(selected == tab) }
+        }
+        compose.onNodeWithContentDescription("Добавить запись").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(added) }
     }
 }
