@@ -63,7 +63,7 @@ def test_offsite_key_wal_accounts_and_multiple_diaries(tmp_path, keys):
     private, public = keys
     assert private.stat().st_mode & 0o077 == 0
     assert public.read_text().startswith("age1")
-    assert not private.read_text().strip() in public.read_text()
+    assert private.read_text().strip() not in public.read_text()
     before = private.read_bytes()
     run(tmp_path, "--init-key", fails=True)
     assert private.read_bytes() == before
@@ -79,9 +79,7 @@ def test_offsite_key_wal_accounts_and_multiple_diaries(tmp_path, keys):
         db.executemany("INSERT INTO users VALUES (?)", [(a,), (b,)])
         db.commit()
         assert (root / "neroops.sqlite3-wal").is_file()
-        result = run(
-            server, "--data-dir", root, "--output-dir", out, "--recipient", public
-        )
+        result = run(server, "--data-dir", root, "--output-dir", out, "--recipient", public)
     assert result.suffix == ".age"
     assert result.stat().st_mode & 0o077 == 0
     assert list(out.iterdir()) == [result]
@@ -118,9 +116,15 @@ def test_bad_key_tampering_and_key_rotation(tmp_path, keys):
         run(tmp_path, "--restore", bad, "--data-dir", restored, fails=True)
         assert not restored.exists()
     rotated = run(
-        tmp_path, "--rotate", source, "--recipient",
-        other / ".config/neroops/backup/recipient.txt", "--output-dir", tmp_path / "out",
-        "--data-dir", root,
+        tmp_path,
+        "--rotate",
+        source,
+        "--recipient",
+        other / ".config/neroops/backup/recipient.txt",
+        "--output-dir",
+        tmp_path / "out",
+        "--data-dir",
+        root,
     )
     assert rotated != source and source.read_bytes() == data
     run(tmp_path, "--restore", rotated, "--data-dir", restored, fails=True)
@@ -181,3 +185,27 @@ def test_account_storage_without_owner_diary(tmp_path, keys):
     run(tmp_path, "--restore", result, "--data-dir", restored)
     assert (restored / "accounts.sqlite3").exists()
     assert not (restored / "neroops.sqlite3").exists()
+
+
+def test_launchd_requires_recipient_before_installing_jobs(tmp_path, monkeypatch):
+    import importlib.util
+
+    path = SCRIPT.with_name("install_launch_agents.py")
+    spec = importlib.util.spec_from_file_location("launchd", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(module, "launchctl", lambda *args, **kwargs: None)
+    project, agents = tmp_path / "project", tmp_path / "agents"
+    for name in (".venv/bin/uvicorn", ".venv/bin/python", "frontend/dist/index.html"):
+        file = project / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+    with pytest.raises(SystemExit, match="recipient"):
+        module.install(project, agents)
+    assert not agents.exists()
+    run(tmp_path, "--init-key")
+    module.install(project, agents)
+    payload = (agents / "com.neroops.backup.plist").read_bytes()
+    assert b"--recipient" in payload and b"recipient.txt" in payload
+    assert b"owner.key" not in payload
