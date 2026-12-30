@@ -1,0 +1,103 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function storagePage(page: Page) {
+  await page.route("**/storage-test", route =>
+    route.fulfill({ contentType: "text/html", body: "<title>Storage</title>" }));
+  await page.goto("/storage-test");
+}
+
+// Run against actual IndexedDB and WebCrypto, with no app sync in the background.
+test("upgrades the v1 queue, blobs and pet metadata together and survives a restart", async ({ page }) => {
+  await storagePage(page);
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open("neroops", 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        for (const store of ["entries", "queue"]) db.createObjectStore(store, { keyPath: "id" });
+        db.createObjectStore("meta");
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction(["entries", "queue", "meta"], "readwrite");
+        const entry = { id: "q", note: "private note", payload: { amount: 7 } };
+        tx.objectStore("entries").put(entry);
+        tx.objectStore("queue").put({ id: "q", status: "failed", entry, files: [
+          { id: "pdf", name: "private.pdf", blob: new Blob(["private bytes"], { type: "application/pdf" }) },
+          { id: "img", name: "кадр.png", blob: new File(["image"], "кадр.png", { type: "image/png", lastModified: 55 }) },
+        ] });
+        tx.objectStore("meta").put({ pet: "private" }, "profile");
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+    const db = await import(location.origin + "/src/db.ts");
+    await db.setMeta("reminders:one", ["private medication"]);
+    await db.changeWalk("one", {type:"start"});
+  });
+  await page.reload();
+  const result = await page.evaluate(async () => {
+    const api = await import(location.origin + "/src/db.ts");
+    const [queued] = await api.getQueue();
+    const [a, b] = queued.files;
+    const read = <T>(request: IDBRequest<T>): Promise<T> =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const db = await read(indexedDB.open("neroops"));
+    const raw = await Promise.all(["entries", "queue", "meta"].map(
+      store => read(db.transaction(store).objectStore(store).getAll())));
+    const key = db.objectStoreNames.contains("security")
+      ? await read(db.transaction("security").objectStore("security").get("key")) : null;
+    db.close();
+    return {
+      note: (await api.getCachedEntries())[0].note, profile: await api.getMeta("profile"),
+      timer: !!(await api.getWalk("one"))?.started,
+      reminders: await api.getMeta("reminders:one"),
+      queue: [queued.entry.note, queued.status, a.name, a.blob.type, await a.blob.text(),
+        b.blob.name, b.blob.lastModified, await b.blob.text()],
+      sealed: raw.every(rows => rows.length && rows.every(row =>
+        row.data instanceof ArrayBuffer && row.iv instanceof Uint8Array &&
+        !JSON.stringify(row).includes("private") && !row.files && !row.payload)),
+      key: [key?.algorithm?.name, key?.extractable],
+      version: db.version,
+    };
+  });
+  expect(result).toEqual({
+    note: "private note", profile: {pet:"private"}, reminders:["private medication"], timer:true,
+    queue:["private note","failed","private.pdf","application/pdf","private bytes","кадр.png",55,"image"],
+    sealed:true, key:["AES-GCM", false], version:2,
+  });
+});
+
+for (const damage of ["key", "swap", "bytes"]) {
+  test(`refuses ${damage} damage without erasing or replacing the queue`, async ({ page }) => {
+    await storagePage(page);
+    const result = await page.evaluate(async damage => {
+      const api = await import(location.origin + "/src/db.ts");
+      for (const id of ["a", "b"]) await api.enqueue({ id, status:"pending", entry:{id, note:id}, files:[] });
+      const read = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const db = await read(indexedDB.open("neroops"));
+      const all = () => read(db.transaction("queue").objectStore("queue").getAll());
+      const [a, b] = await all();
+      if (!db.objectStoreNames.contains("security")) return "unprotected";
+      if (damage === "key") {
+        const key = await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+        await read(db.transaction("security","readwrite").objectStore("security").put(key,"key"));
+      } else {
+        if (damage === "swap") { a.data = b.data; a.iv = b.iv; }
+        else new Uint8Array(a.data)[0] ^= 1;
+        await read(db.transaction("queue","readwrite").objectStore("queue").put(a));
+      }
+      const rejected = await api.getQueue().then(() => false, () => true);
+      const count = (await all()).length;
+      db.close();
+      return [rejected, count];
+    }, damage);
+    expect(result).toEqual([true,2]);
+  });
+}
