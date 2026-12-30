@@ -1,5 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
-
 import type { Entry } from "../src/types";
 
 type Creation = Pick<Entry, "id" | "pet_id" | "type" | "occurred_at" | "note" | "payload">;
@@ -8,6 +8,16 @@ async function mockDiary(page: Page, { dropFirstReply = false } = {}) {
   const pet = { id: "040e5edf-304c-45a8-b69d-250411c76713", name: "Неро", species: "dog" };
   const entries: Entry[] = [];
   const attempts: Creation[] = [];
+  // Match the API's creation journal. PATCH can change the returned entry but
+  // an identical replay must still match the original POST.
+  const originals = new Map<string, Creation>();
+  function insert(body: Creation): Entry {
+    originals.set(body.id, body);
+    const entry = { ...body, version: 1, attachments: [] };
+    entries.push(entry);
+    return entry;
+  }
+
   let offline = false;
   await page.context().route("**/api/v1/**", async (route) => {
     if (offline) return route.abort("connectionrefused");
@@ -21,8 +31,11 @@ async function mockDiary(page: Page, { dropFirstReply = false } = {}) {
     if (path.endsWith("/entries") && request.method() === "POST") {
       const body: Creation = request.postDataJSON();
       attempts.push(body);
-      const entry = { ...body, version: 1, attachments: [] };
-      entries.push(entry);
+      const original = originals.get(body.id);
+      if (original && !isDeepStrictEqual(body, original)) {
+        return route.fulfill({ status: 409, json: { detail: "This ID was used for a different request" } });
+      }
+      const entry = entries.find((item) => item.id === body.id) ?? insert(body);
       if (dropFirstReply && attempts.length === 1) return route.abort("connectionreset");
       return route.fulfill({ json: entry });
     }
@@ -34,7 +47,7 @@ async function mockDiary(page: Page, { dropFirstReply = false } = {}) {
   });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Неро", exact: true })).toBeVisible();
-  return { entries, attempts, offline(value: boolean) { offline = value; } };
+  return { entries, attempts, insert, offline(value: boolean) { offline = value; } };
 }
 
 const start = "Начать прогулку";
@@ -71,6 +84,9 @@ test("walk survives offline restarts, retains a frozen stop time and syncs edite
   await page.getByRole("button", { name: /История/ }).click();
   await expect(page.getByText("Сохранено", { exact: true })).toBeVisible();
   expect(diary.entries).toHaveLength(1);
+  expect(diary.attempts.length).toBeGreaterThan(0);
+  for (const body of diary.attempts) expect(body).toEqual(diary.attempts[0]);
+  await expect(page.locator(".entry-card")).toHaveCount(1);
   expect(diary.entries[0]).toMatchObject({
     type: "walk", occurred_at: began, payload: { duration_minutes: 6, ended_at: ended },
   });
@@ -150,6 +166,12 @@ test("offline save refreshes another tab's queue and history without closing its
   await expect(button(other, "2 в очереди")).toBeVisible();
   await expect(other.getByText("23 мин", { exact: true })).toBeVisible();
   expect(diary.entries).toHaveLength(0);
+  diary.offline(false);
+  await button(other, "2 в очереди").click();
+  await expect(other.getByText("Сохранено", { exact: true })).toHaveCount(2);
+  expect(diary.entries).toHaveLength(2);
+  expect(diary.entries[0].id).not.toBe(diary.entries[1].id);
+  expect(diary.entries.map((entry) => entry.payload.duration_minutes).sort()).toEqual([17, 23]);
 });
 
 test("focus refreshes offline history when broadcasts are unavailable", async ({ page }) => {
@@ -175,11 +197,8 @@ test("walk conflict shows both finish times even if only fractions of a second d
   await page.route("**/api/v1/entries*", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     const entry = route.request().postDataJSON();
-    diary.entries.push({
-      ...entry, version: 1, attachments: [],
-      payload: { ...entry.payload, ended_at: remoteEnd },
-    });
-    return route.fulfill({ status: 409, json: { detail: "Already exists" } });
+    diary.insert({ ...entry, payload: { ...entry.payload, ended_at: remoteEnd } });
+    return route.fallback();
   });
   await page.route("**/api/v1/entries/*", (route) => route.fulfill({ json: diary.entries[0] }));
   await page.clock.setFixedTime(new Date("2026-04-16T00:01:07Z"));
@@ -190,6 +209,7 @@ test("walk conflict shows both finish times even if only fractions of a second d
   await button(page, save).click();
   await page.getByRole("button", { name: /История/ }).click();
   await button(page, "Сверить").click();
+  expect(diary.entries).toHaveLength(1);
   for (const [title, value] of [["На устройстве", localEnd], ["На сервере", remoteEnd]]) {
     const variant = page.locator(".review-variant").filter({ hasText: title });
     await expect(variant).toContainText("Окончание");
