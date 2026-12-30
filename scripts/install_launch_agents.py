@@ -5,6 +5,8 @@ import plistlib
 import subprocess
 from pathlib import Path
 
+from pyrage import RecipientError, x25519
+
 SERVER_LABEL = "com.neroops.server"
 BACKUP_LABEL = "com.neroops.backup"
 
@@ -35,6 +37,14 @@ def install(project_dir: Path, agent_dir: Path) -> None:
         raise SystemExit("Run `make install` first")
     if not frontend.exists():
         raise SystemExit("Run `make build` first")
+
+    recipient = Path.home() / ".config/neroops/backup/recipient.txt"
+    try:
+        x25519.Recipient.from_str(recipient.read_text().strip())
+    except (OSError, RecipientError) as exc:
+        raise SystemExit(
+            "Missing or invalid age recipient. Set up encrypted backups before installing."
+        ) from exc
 
     data_dir = project_dir / "data"
     backup_dir = project_dir / "backups"
@@ -83,6 +93,8 @@ def install(project_dir: Path, agent_dir: Path) -> None:
                 str(data_dir),
                 "--output-dir",
                 str(backup_dir),
+                "--recipient",
+                str(recipient),
             ],
             "WorkingDirectory": str(project_dir),
             "StartCalendarInterval": {"Hour": 3, "Minute": 15},

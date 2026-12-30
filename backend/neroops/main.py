@@ -1,37 +1,30 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from alembic import command
-from alembic.config import Config
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from neroops.accounts import Accounts
 from neroops.api import router
+from neroops.auth import AccountGuard
+from neroops.auth import router as auth_router
 from neroops.config import get_settings
-from neroops.database import SessionLocal
-from neroops.models import Pet
+from neroops.diaries import prepare_diary
 
 project_root = Path(__file__).resolve().parents[2]
 
 
-def apply_migrations() -> None:
-    config = Config(str(project_root / "alembic.ini"))
-    config.attributes["configure_logger"] = False
-    config.set_main_option("script_location", str(project_root / "migrations"))
-    command.upgrade(config, "head")
-
-
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
-    settings = get_settings()
-    settings.prepare_directories()
-    apply_migrations()
-    with SessionLocal() as session:
-        if session.query(Pet).count() == 0:
-            session.add(Pet(name="Неро", species="dog", breed="Лабрадор"))
-            session.commit()
+async def lifespan(app: FastAPI):
+    config = app.state.settings
+    config.prepare_directories()
+    if config.account_origin:
+        app.state.accounts = Accounts(config)
+    else:
+        prepare_diary(config)
+        app.state.accounts = None
     yield
 
 
@@ -41,7 +34,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-settings = get_settings()
+settings = app.state.settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
@@ -49,6 +42,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(AccountGuard)
+app.include_router(auth_router)
 app.include_router(router)
 
 frontend_dist = project_root / "frontend" / "dist"

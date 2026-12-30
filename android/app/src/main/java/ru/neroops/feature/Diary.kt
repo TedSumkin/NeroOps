@@ -213,7 +213,7 @@ private fun ProfileScreen(
     if (signingOut)
         ConfirmDialog(
             "Выйти из дневника?",
-            "Пароль этого профиля будет удалён с телефона. Записи и очередь останутся. Для отправки войдите в тот же дневник.",
+            "Данные входа будут удалены с телефона. Записи и очередь останутся. Для отправки войдите в тот же дневник.",
             "Выйти",
             { signingOut = false },
         ) {
@@ -293,6 +293,7 @@ private fun ProfileScreen(
             OutlinedButton(onClick = login) { Text("Войти или сменить профиль") }
             TextButton(onClick = { signingOut = true }) { Text("Выйти на этом устройстве") }
         }
+        if (p.emailExpiry() != null) EmailSettings(p, model)
         ExportCard(p, state.pending, model)
         Hint("NeroOps ${BuildConfig.VERSION_NAME} · ${BuildConfig.VERSION_CODE}")
         Spacer(Modifier.height(14.dp))

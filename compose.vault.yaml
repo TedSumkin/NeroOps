@@ -1,0 +1,21 @@
+{
+  "services": {
+    "neroops": {
+      "restart": "no",
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "/srv/neroops-vault/data",
+          "target": "/data",
+          "bind": {"create_host_path": false}
+        },
+        {
+          "type": "bind",
+          "source": "/srv/neroops-vault/scratch",
+          "target": "/scratch",
+          "bind": {"create_host_path": false}
+        }
+      ]
+    }
+  }
+}

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.neroops.R
 import ru.neroops.data.local.Profile
+import ru.neroops.data.local.emailExpiry
 
 @Composable
 fun LoginScreen(
@@ -28,8 +29,10 @@ fun LoginScreen(
     error: String?,
     serverConfigured: Boolean,
     onCancel: (() -> Unit)? = null,
-    connect: (String, String) -> Unit,
+    connect: (String, String, Boolean) -> Unit,
+    emailStep: suspend (String, Map<String, String>) -> Unit,
 ) {
+    var email by rememberSaveable(profile?.id) { mutableStateOf(profile?.emailExpiry() != null) }
     var login by rememberSaveable(profile?.id) { mutableStateOf(profile?.login.orEmpty()) }
     // Password text must not enter saved state or the IME's learning dictionary.
     var password by remember { mutableStateOf("") }
@@ -68,6 +71,20 @@ fun LoginScreen(
                 if (profile == null) "Добро пожаловать" else "Вход в дневник",
                 style = MaterialTheme.typography.headlineLarge,
             )
+            if (email) {
+                EmailAccess(
+                    profile?.login.orEmpty(),
+                    busy,
+                    error,
+                    serverConfigured,
+                    emailStep,
+                    { name, secret -> connect(name, secret, true) },
+                    { email = false },
+                )
+                if (onCancel != null)
+                    TextButton(onClick = onCancel, enabled = !busy) { Text("Вернуться к дневнику") }
+                return@Column
+            }
             Hint(
                 if (pending == 0) "Введите логин и пароль дневника."
                 else "В очереди на телефоне — $pending. Для отправки вернитесь в тот же профиль."
@@ -103,9 +120,18 @@ fun LoginScreen(
                 if (busy) "Подключаемся…" else "Подключить дневник",
                 serverConfigured && !busy && login.isNotBlank() && password.isNotEmpty(),
             ) {
-                connect(login.trim(), password)
+                connect(login.trim(), password, false)
             }
             Hint("Подключение по HTTPS. Пароль хранится на этом устройстве в зашифрованном виде.")
+            TextButton(
+                onClick = {
+                    email = true
+                    password = ""
+                },
+                enabled = serverConfigured && !busy,
+            ) {
+                Text("Войти или зарегистрироваться по почте")
+            }
             if (onCancel != null)
                 TextButton(onClick = onCancel, enabled = !busy) { Text("Вернуться к дневнику") }
         }

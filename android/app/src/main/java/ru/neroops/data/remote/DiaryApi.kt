@@ -165,11 +165,60 @@ fun service(
     login: String,
     password: String,
     http: OkHttpClient = defaults,
+): DiaryApi = service(address, login, password, http, bearer = false)
+
+fun service(
+    address: String,
+    login: String,
+    password: String,
+    http: OkHttpClient = defaults,
+    bearer: Boolean,
+    onUnauthorized: (() -> Unit)? = null,
 ): DiaryApi {
     require(login.isNotBlank() && ':' !in login && login.none { it.isISOControl() })
     require(password.isNotEmpty())
+    val authorization =
+        if (bearer) "Bearer $password" else Credentials.basic(login, password, Charsets.UTF_8)
+    return transport(address, http, authorization, if (bearer) onUnauthorized else null)
+        .create(AuthenticatedDiary::class.java)
+}
+
+private interface AuthenticatedDiary : DiaryApi, AccountActions
+
+interface AccountActions {
+    @POST("auth/{action}")
+    suspend fun account(
+        @Path("action") action: String,
+        @Body fields: Map<String, String>,
+    ): Response<Unit>
+}
+
+suspend fun DiaryApi.account(action: String, fields: Map<String, String>) =
+    (this as AccountActions).account(action, fields)
+
+interface AccountApi {
+    @POST("auth/{action}")
+    suspend fun email(
+        @Path("action") action: String,
+        @Body fields: Map<String, String>,
+    ): Response<Unit>
+
+    @POST("auth/login") suspend fun login(@Body fields: Map<String, String>): Response<EmailSession>
+}
+
+@kotlinx.serialization.Serializable
+class EmailSession(val email: String, val token: String, val expires: Long)
+
+fun accountService(address: String, http: OkHttpClient = defaults): AccountApi =
+    transport(address, http, null).create(AccountApi::class.java)
+
+private fun transport(
+    address: String,
+    http: OkHttpClient,
+    authorization: String?,
+    onUnauthorized: (() -> Unit)? = null,
+): Retrofit {
     val root = (origin(address) + "/api/v1/").toHttpUrl()
-    val basic = Credentials.basic(login, password, Charsets.UTF_8)
     val client =
         http
             .newBuilder()
@@ -191,7 +240,8 @@ fun service(
                 val authorized =
                     request
                         .newBuilder()
-                        .header("Authorization", basic)
+                        .header("X-NeroOps-Client", "android")
+                        .apply { if (authorization != null) header("Authorization", authorization) }
                         .header("Accept", "application/json")
                 // Keep application-level replay checks in control of all writes.
                 request.body?.let { original ->
@@ -208,7 +258,9 @@ fun service(
                         },
                     )
                 }
-                chain.proceed(authorized.build())
+                chain.proceed(authorized.build()).also { response ->
+                    if (response.code == 401) onUnauthorized?.invoke()
+                }
             }
             .build()
     return Retrofit.Builder()
@@ -216,5 +268,4 @@ fun service(
         .client(client)
         .addConverterFactory(wire.asConverterFactory("application/json".toMediaType()))
         .build()
-        .create(DiaryApi::class.java)
 }

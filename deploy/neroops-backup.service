@@ -1,0 +1,13 @@
+[Unit]
+Description=Encrypted backup of active NeroOps diaries
+ConditionPathIsMountPoint=/srv/neroops-vault
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/neroops-backup
+ExecStartPre=/usr/local/sbin/neroops-vault check-backup
+ExecStart=/usr/bin/setpriv --reuid 10001 --regid 10001 --clear-groups --no-new-privs /opt/neroops-backup/.venv/bin/python -I /opt/neroops-backup/backup.py --service --data-dir /srv/neroops-vault/data --output-dir /var/backups/neroops --recipient /etc/neroops/recipient.txt
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes

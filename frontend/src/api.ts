@@ -1,3 +1,4 @@
+import { diaryFetch } from "./session";
 import { cacheEntries, completeQueueItem, getCachedEntries, getQueue, setMeta, updateQueue } from "./db";
 import type { Bootstrap, Entry, HealthReport, Pet, QueueItem, Summary } from "./types";
 
@@ -21,7 +22,7 @@ async function checkResponse(response: Response) {
 }
 
 export async function request<T>(path: string, options?: RequestInit, readHeaders?: (headers: Headers) => void): Promise<T> {
-  const response = await fetch(`/api/v1${path}`, {
+  const response = await diaryFetch(`/api/v1${path}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -148,7 +149,7 @@ export async function uploadAttachment(
 ): Promise<number | undefined> {
   const form = new FormData();
   form.append("file", file, filename);
-  const response = await fetch(`/api/v1/entries/${entryId}/attachments`, {
+  const response = await diaryFetch(`/api/v1/entries/${entryId}/attachments`, {
     method: "POST",
     headers: { "X-Attachment-ID": attachmentId, ...conditional(version) },
     body: form,
@@ -168,7 +169,7 @@ export async function serverVersion(item: QueueItem): Promise<Entry | null> {
   const bootstrap = await request<Bootstrap>("/bootstrap", { cache: "no-store" });
   const pause = pauseReason(bootstrap, item);
   if (pause) throw new Error(pause);
-  const response = await fetch(`/api/v1/entries/${encodeURIComponent(item.id)}`, { cache: "no-store" });
+  const response = await diaryFetch(`/api/v1/entries/${encodeURIComponent(item.id)}`, { cache: "no-store" });
   if (response.status === 404) return null;
   await checkResponse(response);
   const entry: Entry = await response.json();
@@ -208,7 +209,7 @@ export async function syncQueue(bootstrap: Bootstrap, onChange?: () => void): Pr
         version = await uploadAttachment(item.entry.id, file.id, file.blob, file.name, version);
       }
       if (item.files.length > 0) {
-        const response = await fetch(`/api/v1/entries/${encodeURIComponent(item.id)}`, { cache: "no-store" });
+        const response = await diaryFetch(`/api/v1/entries/${encodeURIComponent(item.id)}`, { cache: "no-store" });
         if (response.status === 404) throw new SyncConflict("Запись исчезла после отправки. Сверьте её. Файлы остались на устройстве.");
         await checkResponse(response);
         serverEntry = await response.json() as Entry;
