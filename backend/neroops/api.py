@@ -39,6 +39,7 @@ from neroops.schemas import (
     HealthReportResponse,
     PetRead,
     PetUpdate,
+    RecordedDays,
     SummaryResponse,
     SyncCapabilities,
     validate_payload,
@@ -486,7 +487,15 @@ def report_health(
     previous = build_health_period_metrics(
         previous_entries, previous_from, previous_to, settings.timezone
     )
+    zone = ZoneInfo(settings.timezone)
+
+    def recorded_days(rows: list[Entry]) -> int:
+        return len({row.occurred_at.astimezone(zone).date() for row in rows})
+
     return HealthReportResponse(
+        recorded_days=RecordedDays(
+            current=recorded_days(current_entries), previous=recorded_days(previous_entries)
+        ),
         comparison=compare_health_periods(current, previous),
         food_associations=find_food_symptom_associations(current_entries),
     )

@@ -648,26 +648,37 @@ const reportChange = new Intl.NumberFormat("ru-RU", {
   signDisplay: "exceptZero",
 });
 
-function HealthMetrics({ comparison }: Pick<HealthReport, "comparison">) {
+function HealthMetrics({ report, canCompare }: { report: HealthReport; canCompare: boolean }) {
+  const { comparison, recorded_days: recorded } = report;
   const { current, previous, symptom_free_day_share, symptom_episodes_per_7_days } = comparison;
   return (
     <section>
       <div className="section-heading">
         <h2>Здоровье</h2>
       </div>
+      {recorded && (
+        <p className="subtle-status">
+          Дней с записями за этот период — {recorded.current} из {current.period_days},
+          за прошлый — {recorded.previous} из {previous.period_days}.
+        </p>
+      )}
       <p className="subtle-status">
-        Предыдущий период {formatDay(`${previous.from_date}T12:00:00`)} — {formatDay(`${previous.to_date}T12:00:00`)}
+        {canCompare
+          ? `Предыдущий период ${formatDay(`${previous.from_date}T12:00:00`)} — ${formatDay(`${previous.to_date}T12:00:00`)}. `
+          : recorded ? "За прошлый период записей нет. "
+          : "В этом отчёте нет данных о заполнении прошлого периода. "}
+        Расчёт включает все календарные дни. По пропускам нельзя судить о самочувствии.
       </p>
       <div className="report-list health-report-list">
         <div>
           <span>Дни без записанных симптомов</span>
           <strong>{current.symptom_free_days} из {current.period_days}</strong>
-          <small>{reportChange.format(symptom_free_day_share.absolute * 100)} п. п. к прошлому периоду</small>
+          {canCompare && <small>{reportChange.format(symptom_free_day_share.absolute * 100)} п. п. к прошлому периоду</small>}
         </div>
         <div>
           <span>Эпизоды симптомов за 7 дней</span>
           <strong>{reportNumber.format(current.symptom_episodes_per_7_days)}</strong>
-          <small>{reportChange.format(symptom_episodes_per_7_days.absolute)} к прошлому периоду</small>
+          {canCompare && <small>{reportChange.format(symptom_episodes_per_7_days.absolute)} к прошлому периоду</small>}
         </div>
       </div>
       {Object.keys(current.symptom_counts).length > 0 && (
@@ -763,7 +774,12 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
     && serverHealth.comparison.current.to_date === to
     ? serverHealth
     : undefined;
+  const noRecords = healthReport?.recorded_days?.current === 0
+    || (!healthReport?.recorded_days && summary === serverSummary && summary.total_entries === 0);
+  const canCompare = !noRecords && (healthReport?.recorded_days?.previous ?? 0) > 0;
   const scores = healthReport?.comparison.current.average_scores ?? summary.average_scores;
+  // Legacy basic summaries can combine energy from walks and wellbeing.
+  const mixedEnergy = !healthReport && summary === serverSummary && summary.counts_by_type.walk > 0;
   const maxDaily = Math.max(1, ...summary.daily_counts.map((item) => item.count));
   return (
     <main>
@@ -792,7 +808,10 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
         <strong>{summary.total_entries}</strong>
         <span>наблюдений за период</span>
       </section>
-      {healthReport && <HealthMetrics comparison={healthReport.comparison} />}
+      {healthReport && (noRecords
+        ? <EmptyState text="За выбранный период записей нет. По пропускам нельзя судить о самочувствии." />
+        : <HealthMetrics report={healthReport} canCompare={canCompare} />
+      )}
       <section>
         <div className="section-heading">
           <h2>Активность</h2>
@@ -840,12 +859,12 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
             const delta = healthReport?.comparison.average_scores[key];
             return (
               <div key={key}>
-                <span>{labels[key] ?? key}</span>
+                <span>{key === "energy" && mixedEnergy ? "Бодрость с учётом прогулок" : labels[key] ?? key}</span>
                 <div>
                   <i style={{ width: `${(value / 5) * 100}%` }} />
                 </div>
                 <strong>{reportNumber.format(value)}</strong>
-                {delta && <small>{reportChange.format(delta.absolute)} к прошлому периоду</small>}
+                {canCompare && delta && <small>{reportChange.format(delta.absolute)} к прошлому периоду</small>}
               </div>
             );
           })}
@@ -868,7 +887,7 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
           </div>
         </section>
       )}
-      {healthReport && <FoodAssociations food_associations={healthReport.food_associations} />}
+      {healthReport && !noRecords && <FoodAssociations food_associations={healthReport.food_associations} />}
     </main>
   );
 }
