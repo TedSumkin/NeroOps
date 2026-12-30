@@ -179,6 +179,22 @@ fun EditEntry(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var invalid by remember { mutableStateOf<String?>(null) }
+    var doseRecorded by rememberSaveable(p.session) { mutableStateOf(false) }
+    if (doseRecorded && !busy) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Запись уже сохранена") },
+            text = {
+                Text(
+                    "Напоминание могло остаться активным. Проверьте «Историю». " +
+                        "Если напоминание осталось, выберите «Скрыть без записи». " +
+                        "Не записывайте этот приём повторно."
+                )
+            },
+            confirmButton = { TextButton(onClick = saved) { Text("Понятно") } },
+        )
+        return
+    }
     val abandon = {
         if (!busy) {
             if (
@@ -280,6 +296,7 @@ fun EditEntry(
             }
             if (error != null) FailureText(error!!)
             ActionButton(if (busy) "Сохраняем…" else "Сохранить запись", !busy) {
+                if (busy || doseRecorded) return@ActionButton
                 busy = true
                 error = null
                 scope.launch {
@@ -297,13 +314,15 @@ fun EditEntry(
                                 original?.version ?: 0,
                                 original?.attachments.orEmpty(),
                             )
+                        val name = values["name"].orEmpty().trim()
                         model.save(p, entry, staged, correcting)
-                        // The entry already exists. A scheduler problem must never offer to save it twice.
-                        if (dose != null && dose.session == p.session) {
-                            val name = values["name"].orEmpty().trim()
-                            runCatching { reminders.update(p) { dose.handle(it, name) } }
+                        finishSavedEntry(
+                            linked = dose?.session == p.session,
+                            markRecorded = { doseRecorded = true },
+                            close = saved,
+                        ) {
+                            if (dose != null) reminders.update(p) { dose.handle(it, name) }
                         }
-                        saved()
                     } catch (e: Exception) {
                         invalid = (e as? FieldError)?.key
                         error = uiError(e)
