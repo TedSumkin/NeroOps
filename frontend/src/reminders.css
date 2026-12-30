@@ -28,3 +28,11 @@
 .reminder-list input { max-width: 100%; min-width: 0; }
 .reminder-actions { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .reminder-actions button { min-height: 44px; padding: 4px; text-decoration: underline; background: transparent; }
+
+@media (max-width: 350px) {
+  .reminder-list > .secondary-button {
+    padding-inline: 8px;
+    gap: 5px;
+    font-size: .875rem;
+  }
+}
