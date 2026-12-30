@@ -13,6 +13,7 @@ def test_entry_lifecycle_is_idempotent() -> None:
     with TestClient(app) as client:
         bootstrap = client.get("/api/v1/bootstrap")
         assert bootstrap.status_code == 200
+        assert bootstrap.headers.get("cache-control") == "no-store"
         pet_id = bootstrap.json()["pet"]["id"]
 
         entry_id = str(uuid4())
@@ -76,7 +77,9 @@ def test_attachment_and_export(second_name) -> None:
         assert repeated.status_code == 200
         assert repeated.json()["id"] == uploaded.json()["id"]
         attachment_url = uploaded.json()["url"]
-        assert client.get(attachment_url).content == b"fake-png-content"
+        attachment = client.get(attachment_url)
+        assert attachment.content == b"fake-png-content"
+        assert attachment.headers.get("cache-control") == "no-store"
 
         second = client.post(
             f"/api/v1/entries/{entry_id}/attachments",
@@ -85,6 +88,7 @@ def test_attachment_and_export(second_name) -> None:
         assert second.status_code == 200
         exported = client.get("/api/v1/export")
         assert exported.status_code == 200
+        assert exported.headers.get("cache-control") == "no-store"
         with ZipFile(io.BytesIO(exported.content)) as archive:
             names = archive.namelist()
             assert "entries.json" in names
