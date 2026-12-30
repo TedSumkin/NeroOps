@@ -25,6 +25,7 @@ class NeroApp : Application() {
 
     fun serves(profile: Profile): Boolean = serverOrigin == profile.address
 
+    val reminders by lazy { ru.neroops.reminders.ReminderAlarm(this) }
     val store by lazy { Store(DiaryDb.open(this)) }
     val files by lazy { PrivateFiles(filesDir.resolve("pending")) }
     private val startup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -39,6 +40,7 @@ class NeroApp : Application() {
     override fun onCreate() {
         super.onCreate()
         ready.start()
+        reminders.monitor(startup)
     }
 }
 

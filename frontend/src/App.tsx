@@ -1,3 +1,4 @@
+import { MedicationReminders, useReminders, type Dose } from "./MedicationReminders";
 import { AccountSettings } from "./Accounts";
 import { protectedUrl, currentAccount, stillSignedIn } from "./session";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -334,6 +335,8 @@ function EntryFieldControl({
 }
 
 function EntryForm({
+  recordDose,
+  initialDose,
   pet,
   initialType,
   editing,
@@ -341,9 +344,11 @@ function EntryForm({
   onSaved,
 }: {
   pet: Pet;
+  initialDose?: Dose;
   initialType: EntryType;
   editing?: Entry;
   onClose: () => void;
+  recordDose: ReturnType<typeof useReminders>["recordDose"];
   onSaved: () => void;
 }) {
   const [type, setType] = useState<EntryType>(editing?.type ?? initialType);
@@ -359,7 +364,9 @@ function EntryForm({
       ]),
     ), [editing],
   );
-  const [values, setValues] = useState(initialValues);
+  const [values, setValues] = useState<Record<string, string>>(
+    initialDose ? { name: initialDose.item.name } : initialValues,
+  );
   // Saved commands are separate snapshots. Only split newly typed free text.
   const [exercises, setExercises] = useState<string[]>(() => {
     const saved = editing?.payload.commands;
@@ -438,12 +445,12 @@ function EntryForm({
           const prepared = await prepareFile(file);
           preparedFiles.push({ id: crypto.randomUUID(), ...prepared });
         }
-        await enqueue({
-          id: entry.id,
-          entry,
-          files: preparedFiles,
-          status: "pending",
-        });
+        const pending = { id: entry.id, entry, files: preparedFiles, status: "pending" as const };
+        if (initialDose && type === "medication" && values.name?.trim() === initialDose.item.name) {
+          await recordDose(initialDose, pending);
+        } else {
+          await enqueue(pending);
+        }
       }
       onSaved();
     } catch (caught) {
@@ -535,11 +542,13 @@ function EntryForm({
 }
 
 function TodayView({
+  reminders,
   entries,
   onAdd,
   pet,
   onWalkSaved,
 }: {
+  reminders: React.ReactNode;
   pet: Pet;
   onWalkSaved: () => void;
   entries: Entry[];
@@ -573,6 +582,7 @@ function TodayView({
       </section>
 
       <WalkTimer key={petId} petId={petId} onSaved={onWalkSaved} />
+      {reminders}
       <QuickActions onSelect={onAdd} />
 
       <section>
@@ -1099,6 +1109,8 @@ export default function App() {
   const [pet, setPet] = useState<Pet>();
   const [timeZone, setTimeZone] = useState<string>();
   const [entries, setEntries] = useState<Entry[]>([]);
+  const schedule = useReminders(pet?.id);
+  const [dose, setDose] = useState<Dose>();
   const [formType, setFormType] = useState<EntryType>();
   const [editing, setEditing] = useState<Entry>();
   const [review, setReview] = useState<Entry>();
@@ -1205,6 +1217,7 @@ export default function App() {
   }, []);
 
   const closeForm = () => {
+    setDose(undefined);
     setReview(undefined);
     setFormType(undefined);
     setEditing(undefined);
@@ -1257,7 +1270,10 @@ export default function App() {
   return (
     <div className="app-shell">
       <Header pet={pet} pendingCount={pendingCount} online={online} onSync={synchronize} />
-      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} pet={pet} onWalkSaved={walkSaved} />}
+      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} pet={pet} onWalkSaved={walkSaved}
+        reminders={<MedicationReminders key={"reminders-" + pet.id} schedule={schedule} record={item => {
+          setDose(item); setFormType("medication");
+        }} />} />}
       {tab === "history" && (
         <HistoryView
           entries={entries}
@@ -1279,9 +1295,11 @@ export default function App() {
       {formType && (
         <EntryForm
           editing={editing}
+          initialDose={dose}
           initialType={formType}
           pet={pet}
           onClose={closeForm}
+          recordDose={schedule.recordDose}
           onSaved={saved}
         />
       )}

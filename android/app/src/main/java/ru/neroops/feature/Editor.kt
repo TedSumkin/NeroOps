@@ -153,7 +153,9 @@ fun EditEntry(
     dismiss: () -> Unit,
     saved: () -> Unit,
     correcting: Operation? = null,
+    dose: Dose? = null,
 ) {
+    val reminders = (androidx.compose.ui.platform.LocalContext.current.applicationContext as ru.neroops.NeroApp).reminders
     val scope = rememberCoroutineScope()
     val zone = ZoneId.of(p.zone)
     val id = rememberSaveable { original?.id ?: freshId() }
@@ -166,7 +168,9 @@ fun EditEntry(
     var note by rememberSaveable { mutableStateOf(original?.note.orEmpty()) }
     var values by rememberSaveable {
         mutableStateOf(
-            formValues(type, original?.payload ?: kotlinx.serialization.json.JsonObject(emptyMap()))
+            formValues(type, original?.payload ?: kotlinx.serialization.json.JsonObject(emptyMap())).let {
+                if (dose != null) it + ("name" to dose.initialName) else it
+            }
         )
     }
     var pendingJson by rememberSaveable { mutableStateOf("[]") }
@@ -294,6 +298,11 @@ fun EditEntry(
                                 original?.attachments.orEmpty(),
                             )
                         model.save(p, entry, staged, correcting)
+                        // The entry already exists. A scheduler problem must never offer to save it twice.
+                        if (dose != null && dose.session == p.session) {
+                            val name = values["name"].orEmpty().trim()
+                            runCatching { reminders.update(p) { dose.handle(it, name) } }
+                        }
                         saved()
                     } catch (e: Exception) {
                         invalid = (e as? FieldError)?.key

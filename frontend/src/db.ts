@@ -92,10 +92,13 @@ function putQueueItem(transaction: IDBTransaction, item: QueueItem): void {
   });
 }
 
-export async function enqueue(item: QueueItem): Promise<void> {
+export async function enqueue(item: QueueItem, meta?: { key: string; value: unknown }): Promise<void> {
   const db = await openDatabase();
-  const transaction = db.transaction([QUEUE_STORE, ENTRY_STORE], "readwrite");
+  const stores = [QUEUE_STORE, ENTRY_STORE];
+  if (meta) stores.push(META_STORE);
+  const transaction = db.transaction(stores, "readwrite");
   putQueueItem(transaction, item);
+  if (meta) transaction.objectStore(META_STORE).put(meta.value, meta.key);
   return committed(transaction);
 }
 
