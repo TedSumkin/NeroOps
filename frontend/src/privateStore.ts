@@ -62,6 +62,9 @@ function fail(message = "Не удалось открыть защищённое
 }
 
 export class DiaryStorage {
+  // This handle lives only for the duration of a single exclusive Web Lock.
+  private verified = new Set<string>();
+
   constructor(private db: IDBDatabase, private key: CryptoKey) {}
 
   private params(store: string, id: string, iv: Uint8Array<ArrayBuffer>, index = -1, parent?: Uint8Array) {
@@ -119,7 +122,10 @@ export class DiaryStorage {
 
   async get<T>(store: Store, id: string): Promise<T | undefined> {
     const row = await request(this.db.transaction(store).objectStore(store).get(id));
-    return row === undefined ? undefined : this.unseal<T>(store, id, row);
+    if (row === undefined) return undefined;
+    const value = await this.unseal<T>(store, id, row);
+    this.verified.add(store + ":" + id);
+    return value;
   }
 
   async all<T>(store: Store): Promise<T[]> {
@@ -135,8 +141,13 @@ export class DiaryStorage {
 
   async write(changes: Change[], initialize = false) {
     const ready: [Store, string, Item | undefined][] = [];
-    for (const [store, id, value] of changes)
+    for (const [store, id, value] of changes) {
+      // A delayed acknowledgement or refresh must not replace damaged local
+      // work. Authenticate the old queue item and every file before deleting it.
+      if (!initialize && store !== "entries" && !this.verified.has(store + ":" + id))
+        await this.get(store, id);
       ready.push([store, id, value === undefined ? undefined : await this.seal(store, id, value)]);
+    }
     const proof = initialize ? await this.seal("security", "proof", "ready") : undefined;
     await commit(this.db, tx => {
       if (proof) {
