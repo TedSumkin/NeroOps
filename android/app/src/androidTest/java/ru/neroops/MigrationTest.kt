@@ -63,6 +63,12 @@ class MigrationTest {
             query("SELECT * FROM reports").use { assertEquals(1, it.count) }
             close()
         }
+        helper.runMigrationsAndValidate(name, 4, true, DiaryDb.WALK_TIMER).apply {
+            query("SELECT * FROM walk_drafts").use { assertEquals(0, it.count) }
+            query("SELECT * FROM operations").use { assertEquals(2, it.count) }
+            query("SELECT * FROM profiles").use { assertEquals(1, it.count) }
+            close()
+        }
         InstrumentationRegistry.getInstrumentation().targetContext.deleteDatabase(name)
     }
 }

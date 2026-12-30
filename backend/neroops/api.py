@@ -39,9 +39,11 @@ from neroops.schemas import (
     HealthReportResponse,
     PetRead,
     PetUpdate,
+    RecordedDays,
     SummaryResponse,
     SyncCapabilities,
     validate_payload,
+    validate_walk_interval,
 )
 from neroops.services import sync
 from neroops.services.health_analytics import (
@@ -258,10 +260,25 @@ def update_entry(
     if "occurred_at" in changes and changes["occurred_at"] is None:
         raise HTTPException(status_code=422, detail="occurred_at cannot be null")
     if "payload" in changes:
+        # Legacy editors rebuild walk payloads using only the fields they know.
+        if (
+            entry.type == EntryType.walk
+            and entry.payload.get("ended_at")
+            and changes["payload"] is not None
+        ):
+            changes["payload"].setdefault("ended_at", entry.payload["ended_at"])
         try:
             changes["payload"] = validate_payload(entry.type, changes["payload"])
         except ValidationError as error:
             raise HTTPException(status_code=422, detail=error.errors()[0]["msg"]) from error
+    try:
+        validate_walk_interval(
+            entry.type,
+            changes.get("occurred_at", entry.occurred_at),
+            changes.get("payload", entry.payload),
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     for field, value in changes.items():
         setattr(entry, field, value)
     entry.version += 1
@@ -486,7 +503,15 @@ def report_health(
     previous = build_health_period_metrics(
         previous_entries, previous_from, previous_to, settings.timezone
     )
+    zone = ZoneInfo(settings.timezone)
+
+    def recorded_days(rows: list[Entry]) -> int:
+        return len({row.occurred_at.astimezone(zone).date() for row in rows})
+
     return HealthReportResponse(
+        recorded_days=RecordedDays(
+            current=recorded_days(current_entries), previous=recorded_days(previous_entries)
+        ),
         comparison=compare_health_periods(current, previous),
         food_associations=find_food_symptom_associations(current_entries),
     )

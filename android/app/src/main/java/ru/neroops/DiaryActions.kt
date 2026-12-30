@@ -65,6 +65,16 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
 
     suspend fun retry(p: Profile, target: String? = null) = mutate(p) { store.resume(p, target) }
 
+    suspend fun startWalk(p: Profile) = store.startWalk(p, System.currentTimeMillis())
+
+    suspend fun stopWalk(p: Profile, draft: WalkDraft) =
+        store.stopWalk(p, draft, System.currentTimeMillis())
+
+    suspend fun discardWalk(p: Profile, draft: WalkDraft) = store.discardWalk(p, draft)
+
+    suspend fun saveWalk(p: Profile, draft: WalkDraft, minutes: Int) =
+        mutate(p) { store.saveWalk(p, draft, minutes) }
+
     suspend fun save(p: Profile, entry: Entry, files: List<PendingFile>, rejected: Operation?) =
         mutate(p) {
             files.forEach { app.files.checked(it) }

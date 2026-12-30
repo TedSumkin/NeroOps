@@ -276,7 +276,7 @@ fun EditEntry(
                 scope.launch {
                     try {
                         requireLength("note", "Заметка", note, 4000)
-                        val fields = buildPayload(type, values)
+                        val fields = editedPayload(type, values, original, eventInstant(dateTime))
                         val entry =
                             Entry(
                                 id,

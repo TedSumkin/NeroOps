@@ -140,6 +140,14 @@ data class CachedReport(
 
 @Dao
 interface DiaryDao {
+    @Query("SELECT * FROM walk_drafts WHERE profile=:p") fun watchWalk(p: String): Flow<WalkDraft?>
+
+    @Query("SELECT * FROM walk_drafts WHERE profile=:p") suspend fun walk(p: String): WalkDraft?
+
+    @Upsert suspend fun saveWalk(draft: WalkDraft)
+
+    @Delete suspend fun removeWalk(draft: WalkDraft)
+
     @Query("SELECT * FROM reports WHERE profile=:p AND period=:period")
     suspend fun report(p: String, period: String): CachedReport?
 
@@ -251,8 +259,9 @@ interface DiaryDao {
             PendingFile::class,
             Staged::class,
             CachedReport::class,
+            WalkDraft::class,
         ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class DiaryDb : RoomDatabase() {
@@ -279,9 +288,20 @@ abstract class DiaryDb : RoomDatabase() {
                 }
             }
 
+        val WALK_TIMER =
+            object : Migration(3, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """CREATE TABLE walk_drafts (
+                        profile TEXT NOT NULL PRIMARY KEY, id TEXT NOT NULL,
+                        started INTEGER NOT NULL, ended INTEGER)"""
+                    )
+                }
+            }
+
         fun open(context: Context): DiaryDb =
             Room.databaseBuilder(context.applicationContext, DiaryDb::class.java, "neroops.db")
-                .addMigrations(REPORT_CACHE, RATE_LIMIT)
+                .addMigrations(REPORT_CACHE, RATE_LIMIT, WALK_TIMER)
                 .build()
     }
 }

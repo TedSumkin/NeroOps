@@ -651,6 +651,22 @@ section {
   color: var(--muted);
 }
 
+.walk-timer button {
+  width: 100%;
+}
+
+.walk-timer .danger-link {
+  min-height: 44px;
+  margin-top: 6px;
+  border: none;
+  color: var(--danger);
+  background: transparent;
+}
+
+.walk-timer .settings-card > p {
+  margin: 6px 0 12px;
+}
+
 .settings-card {
   border: 1px solid var(--line);
   border-radius: 24px;

@@ -197,7 +197,14 @@ data class Association(
 )
 
 @Serializable
+data class RecordedDays(val current: Int, val previous: Int) {
+    val canCompare: Boolean
+        get() = current > 0 && previous > 0
+}
+
+@Serializable
 data class Report(
     val comparison: Comparison,
     val food_associations: List<Association>,
+    val recorded_days: RecordedDays? = null,
 )

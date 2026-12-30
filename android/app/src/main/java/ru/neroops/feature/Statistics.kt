@@ -6,6 +6,20 @@ import java.time.ZoneId
 import kotlinx.serialization.json.*
 import ru.neroops.data.remote.*
 
+// A write between the summary and analysis requests can change the covered dates.
+fun Summary.matchesCoverage(days: RecordedDays?): Boolean =
+    days == null ||
+        (days.current == daily_counts.size && (total_entries == 0) == (days.current == 0))
+
+// Never mix a server summary with a count from a potentially partial local diary.
+fun displayFreeDays(summary: Summary, free: Long, report: Report?, local: Boolean): Long? =
+    when {
+        summary.total_entries == 0 || report?.recorded_days?.current == 0 -> null
+        report != null -> report.comparison.current.symptom_free_days.toLong()
+        local -> free
+        else -> null
+    }
+
 fun localSummary(entries: List<Entry>, from: LocalDate, to: LocalDate, zone: ZoneId): Summary {
     val counts = mutableMapOf<String, Int>()
     val symptoms = mutableMapOf<String, Int>()
@@ -31,9 +45,16 @@ fun localSummary(entries: List<Entry>, from: LocalDate, to: LocalDate, zone: Zon
                 weights += Weight(time.toString(), it)
             }
         for (field in scoreLabels.keys - "severity") {
-            (values[field] as? JsonPrimitive)?.intOrNull?.let {
-                scores.getOrPut(field) { mutableListOf() }.add(it)
-            }
+            val value = (values[field] as? JsonPrimitive)?.intOrNull ?: continue
+            val metric =
+                when {
+                    entry.type == "walk" && field == "energy" -> "walk_energy"
+                    entry.type == "walk" && field == "quality" -> "walk_quality"
+                    field == "quality" || (field == "energy" && entry.type != "wellbeing") ->
+                        continue
+                    else -> field
+                }
+            scores.getOrPut(metric) { mutableListOf() }.add(value)
         }
     }
     val averages = scores.mapValues { (_, points) ->

@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import (
     AfterValidator,
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -36,6 +37,12 @@ class WalkPayload(StrictPayload):
     distance_km: NonNegativeFloat | None = None
     energy: Score | None = None
     quality: Score | None = None
+    ended_at: AwareDatetime | None = None
+
+    @field_validator("ended_at")
+    @classmethod
+    def utc_end(cls, value: datetime | None) -> datetime | None:
+        return validate_utc_range(value).astimezone(UTC) if value is not None else None
 
 
 class SymptomPayload(StrictPayload):
@@ -114,7 +121,20 @@ PAYLOAD_MODELS: dict[EntryType, type[StrictPayload]] = {
 
 def validate_payload(entry_type: EntryType, payload: dict[str, Any]) -> dict[str, Any]:
     model = PAYLOAD_MODELS[entry_type]
-    return TypeAdapter(model).validate_python(payload).model_dump(mode="json")
+    normalized = TypeAdapter(model).validate_python(payload).model_dump(mode="json")
+    # Legacy creation fingerprints include every nullable field known at the time.
+    if entry_type == EntryType.walk and normalized["ended_at"] is None:
+        del normalized["ended_at"]
+    return normalized
+
+
+def validate_walk_interval(entry_type: EntryType, start: datetime, payload: dict[str, Any]) -> None:
+    """Check actual taps independently of the owner's corrected duration."""
+    if entry_type == EntryType.walk and payload.get("ended_at"):
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=UTC)
+        if datetime.fromisoformat(payload["ended_at"]) < start:
+            raise ValueError("Walk ends before it starts")
 
 
 class PetRead(BaseModel):
@@ -175,6 +195,7 @@ class EntryBase(BaseModel):
     @model_validator(mode="after")
     def check_payload(self) -> "EntryBase":
         self.payload = validate_payload(self.type, self.payload)
+        validate_walk_interval(self.type, self.occurred_at, self.payload)
         return self
 
 
@@ -284,6 +305,12 @@ class FoodSymptomAssociation(BaseModel):
     median_latency_hours: float | None = Field(default=None, ge=0)
 
 
+class RecordedDays(BaseModel):
+    current: int = Field(ge=0)
+    previous: int = Field(ge=0)
+
+
 class HealthReportResponse(BaseModel):
+    recorded_days: RecordedDays
     comparison: PeriodComparison
     food_associations: list[FoodSymptomAssociation]

@@ -25,6 +25,54 @@ class DiaryUiTest {
     }
 
     @Test
+    fun timesWalkAndQueuesCorrectedDurationOffline() {
+        Assume.assumeTrue(BuildConfig.SERVER_ADDRESS == STAND_ORIGIN)
+        val app = compose.activity.application as NeroApp
+        val store = app.store
+        val login = freshId()
+        val id = profileKey(STAND_ORIGIN, login, petId)
+        val profile =
+            Profile.from(STAND_ORIGIN, login, Vault.seal(id, "synthetic"), diary())
+                .copy(halted = true)
+        try {
+            runBlocking {
+                app.ready.await()
+                store.activate(profile, diary())
+            }
+            waitFor("История")
+            val list = compose.onNode(hasScrollToIndexAction())
+            fun tap(label: String) {
+                list.performScrollToNode(hasText(label))
+                compose.onNodeWithText(label).performClick()
+            }
+            tap("Начать прогулку")
+            waitFor("Завершить прогулку")
+            tap("Завершить прогулку")
+            waitFor("Длительность, мин")
+            compose.onNodeWithText("Длительность, мин").performTextReplacement("17")
+            tap("Сохранить прогулку")
+            waitFor("Начать прогулку")
+            runBlocking {
+                val entry = store.dao.entries(id).single().entry()
+                Assert.assertEquals("walk", entry.type)
+                Assert.assertEquals("17", entry.payload["duration_minutes"].toString())
+                Assert.assertTrue(entry.payload.containsKey("ended_at"))
+                Assert.assertEquals(Change.CREATE, store.dao.operations(id).single().kind)
+            }
+        } finally {
+            runBlocking {
+                SyncWork.pause(app, id)
+                store.dao.pauseAll()
+                for (row in store.dao.entries(id)) {
+                    store.dao.removeGroup(id, row.id)
+                    store.dao.removeEntry(id, row.id)
+                }
+                Vault.forget(id)
+            }
+        }
+    }
+
+    @Test
     fun todayOffersEveryEntryTypeAndSavesTrainingOffline() {
         Assume.assumeTrue(BuildConfig.SERVER_ADDRESS == STAND_ORIGIN)
         val app = compose.activity.application as NeroApp
