@@ -1,0 +1,29 @@
+.account-page {
+  width: min(100%, 440px);
+  margin: 0 auto;
+  padding: max(8vh, 24px) 16px;
+}
+.account.settings-card,
+.account fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.account h1 {
+  font-size: 1.6rem;
+  margin: 0;
+}
+.account fieldset,
+.account-link {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.account-link {
+  cursor: pointer;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

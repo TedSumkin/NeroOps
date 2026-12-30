@@ -1,4 +1,6 @@
 import { MedicationReminders, useReminders, type Dose } from "./MedicationReminders";
+import { AccountSettings } from "./Accounts";
+import { protectedUrl, currentAccount, stillSignedIn } from "./session";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   checkHealth,
@@ -163,7 +165,7 @@ function Header({
     <header className="app-header">
       <div>
         <p className="eyebrow">NEROOPS</p>
-        <h1>{pet?.name ?? "Неро"}</h1>
+        <h1>{pet?.name.trim() || "Питомец"}</h1>
       </div>
       <button className="connection-pill" onClick={onSync} type="button">
         <span className={`connection-dot ${online ? "online" : "offline"}`} />
@@ -236,11 +238,11 @@ function EntryCard({
           <div className="attachment-strip">
             {entry.attachments.map((attachment) =>
               attachment.mime_type.startsWith("image/") ? (
-                <a href={attachment.url} key={attachment.id} target="_blank" rel="noreferrer">
-                  <img alt={attachment.filename} src={attachment.url} />
+                <a href={protectedUrl(attachment.url)} key={attachment.id} target="_blank" rel="noreferrer">
+                  <img alt={attachment.filename} src={protectedUrl(attachment.url)} />
                 </a>
               ) : (
-                <a className="file-chip" href={attachment.url} key={attachment.id}>
+                <a className="file-chip" href={protectedUrl(attachment.url)} key={attachment.id}>
                   PDF
                 </a>
               ),
@@ -525,15 +527,17 @@ function TodayView({
   reminders,
   entries,
   onAdd,
-  petId,
+  pet,
   onWalkSaved,
 }: {
   reminders: React.ReactNode;
-  petId: string;
+  pet: Pet;
   onWalkSaved: () => void;
   entries: Entry[];
   onAdd: (type: EntryType) => void;
 }) {
+  const petId = pet.id;
+  const name = pet.name.trim();
   const today = new Date().toDateString();
   const todayEntries = entries.filter(
     (entry) => new Date(entry.occurred_at).toDateString() === today,
@@ -549,14 +553,14 @@ function TodayView({
       <section className="hero-card">
         <div>
           <p className="eyebrow">СЕГОДНЯ</p>
-          <h2>{todayEntries.length ? "День записывается" : "Как Неро сегодня?"}</h2>
+          <h2>{todayEntries.length ? "День записывается" : `Как ${name && name !== "Питомец" ? name : "питомец"} сегодня?`}</h2>
           <p>
             {todayEntries.length
               ? `${todayEntries.length} событий уже сохранено`
               : "Добавь первое наблюдение, даже самое короткое."}
           </p>
         </div>
-        <div className="hero-orbit">N</div>
+        <div className="hero-orbit" aria-hidden="true">{Array.from(name)[0]?.toUpperCase() ?? "•"}</div>
       </section>
 
       <WalkTimer key={petId} petId={petId} onSaved={onWalkSaved} />
@@ -966,7 +970,7 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
         <h2>Настройки</h2>
       </div>
       <section className="settings-card">
-        <h3>Профиль Неро</h3>
+        <h3>{pet.name.trim() ? `Профиль · ${pet.name.trim()}` : "Профиль питомца"}</h3>
         <form onSubmit={savePet}>
           <label className="form-field">
             <span>Имя</span>
@@ -997,10 +1001,11 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
           {status && <p className="subtle-status">{status}</p>}
         </form>
       </section>
+      <AccountSettings />
       <section className="settings-card">
         <h3>Данные</h3>
         <p>Полный архив содержит JSON, CSV и все прикреплённые файлы.</p>
-        <a className="secondary-button download-link" href="/api/v1/export">
+        <a className="secondary-button download-link" href={protectedUrl("/api/v1/export")}>
           Скачать экспорт
         </a>
       </section>
@@ -1115,7 +1120,11 @@ export default function App() {
   }, [loadLocal, synchronize]);
 
   useEffect(() => {
-    const connected = () => {
+    const connected = async () => {
+      if (currentAccount()?.id && !await stillSignedIn()) {
+        setOnline(false);
+        return;
+      }
       setOnline(true);
       synchronize();
     };
@@ -1134,10 +1143,14 @@ export default function App() {
 
   useEffect(() => {
     const updateConnection = async () => {
-      setOnline(navigator.onLine && (await checkHealth()));
+      setOnline(navigator.onLine && (await (currentAccount()?.id ? stillSignedIn() : checkHealth())));
     };
     const timer = window.setInterval(updateConnection, 5000);
-    return () => window.clearInterval(timer);
+    if (currentAccount()?.id) window.addEventListener("focus", updateConnection);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", updateConnection);
+    };
   }, []);
 
   const closeForm = () => {
@@ -1194,7 +1207,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <Header pet={pet} pendingCount={pendingCount} online={online} onSync={synchronize} />
-      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} petId={pet.id} onWalkSaved={walkSaved}
+      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} pet={pet} onWalkSaved={walkSaved}
         reminders={<MedicationReminders key={"reminders-" + pet.id} schedule={schedule} record={item => {
           setDose(item); setFormType("medication");
         }} />} />}
