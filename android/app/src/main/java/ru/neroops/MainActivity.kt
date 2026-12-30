@@ -27,6 +27,7 @@ class NeroApp : Application() {
 
     fun serves(profile: Profile): Boolean = serverOrigin == profile.address
 
+    val reminders by lazy { ru.neroops.reminders.ReminderAlarm(this) }
     private val keys by lazy { StorageKeys.load(this) }
     val store by lazy { Store(DiaryDb.open(this, keys)) }
     val files by lazy { PrivateFiles(filesDir.resolve("pending"), keys.fileKey) }
@@ -43,9 +44,22 @@ class NeroApp : Application() {
         }
     }
 
+    suspend fun awaitStorage(): Boolean =
+        try {
+            ready.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+
     override fun onCreate() {
         super.onCreate()
         ready.start()
+        // Constructing the reminder monitor accesses Room, including after an APK upgrade.
+        startup.launch {
+            if (awaitStorage()) reminders.monitor(startup)
+        }
     }
 }
 
@@ -61,14 +75,7 @@ class MainActivity : ComponentActivity() {
                     // Do not instantiate the view model until both migrations have completed.
                     var unlocked by remember { mutableStateOf<Boolean?>(null) }
                     LaunchedEffect(Unit) {
-                        unlocked = try {
-                            (application as NeroApp).ready.await()
-                            true
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            false
-                        }
+                        unlocked = (application as NeroApp).awaitStorage()
                     }
                     if (unlocked != true) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

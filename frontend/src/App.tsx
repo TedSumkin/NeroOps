@@ -1,3 +1,4 @@
+import { MedicationReminders, useReminders, type Dose } from "./MedicationReminders";
 import { AccountSettings } from "./Accounts";
 import { protectedUrl, currentAccount, stillSignedIn } from "./session";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,12 +28,13 @@ import { WalkTimer } from "./WalkTimer";
 import { QueueReview } from "./QueueReview";
 import type { Entry, EntryType, HealthReport, Pet, QueuedFile, Summary, SyncStatus } from "./types";
 import {
-  dateInput,
   formatDateTime,
   formatDay,
   localDateKey,
   prepareFile,
+  reportCalendar,
   toLocalDateTimeInput,
+  validDiaryZone,
 } from "./utils";
 
 type Tab = "today" | "history" | "reports" | "settings";
@@ -92,19 +94,18 @@ function payloadSummary(entry: Entry): string {
   }
 }
 
-function localSummary(entries: Entry[], from: string, to: string): Summary {
-  const filtered = entries.filter((entry) => {
-    const day = localDateKey(entry.occurred_at);
-    return day >= from && day <= to;
-  });
+function localSummary(entries: Entry[], from: string, to: string, calendarDay: (date: Date) => string): Summary {
+  let total = 0;
   const counts: Record<string, number> = {};
   const symptoms: Record<string, number> = {};
   const scoreValues: Record<string, number[]> = {};
   const daily: Record<string, number> = {};
   const weight: Summary["weight_series"] = [];
-  for (const entry of filtered) {
+  for (const entry of entries) {
+    const day = calendarDay(new Date(entry.occurred_at));
+    if (day < from || day > to) continue;
+    total++;
     counts[entry.type] = (counts[entry.type] ?? 0) + 1;
-    const day = localDateKey(entry.occurred_at);
     daily[day] = (daily[day] ?? 0) + 1;
     if (entry.type === "symptom") {
       const category = String(entry.payload.category);
@@ -139,7 +140,7 @@ function localSummary(entries: Entry[], from: string, to: string): Summary {
   return {
     from_date: from,
     to_date: to,
-    total_entries: filtered.length,
+    total_entries: total,
     counts_by_type: counts,
     symptom_counts: symptoms,
     average_scores: averages,
@@ -334,6 +335,8 @@ function EntryFieldControl({
 }
 
 function EntryForm({
+  recordDose,
+  initialDose,
   pet,
   initialType,
   editing,
@@ -341,9 +344,11 @@ function EntryForm({
   onSaved,
 }: {
   pet: Pet;
+  initialDose?: Dose;
   initialType: EntryType;
   editing?: Entry;
   onClose: () => void;
+  recordDose: ReturnType<typeof useReminders>["recordDose"];
   onSaved: () => void;
 }) {
   const [type, setType] = useState<EntryType>(editing?.type ?? initialType);
@@ -359,7 +364,9 @@ function EntryForm({
       ]),
     ), [editing],
   );
-  const [values, setValues] = useState(initialValues);
+  const [values, setValues] = useState<Record<string, string>>(
+    initialDose ? { name: initialDose.item.name } : initialValues,
+  );
   // Saved commands are separate snapshots. Only split newly typed free text.
   const [exercises, setExercises] = useState<string[]>(() => {
     const saved = editing?.payload.commands;
@@ -438,12 +445,12 @@ function EntryForm({
           const prepared = await prepareFile(file);
           preparedFiles.push({ id: crypto.randomUUID(), ...prepared });
         }
-        await enqueue({
-          id: entry.id,
-          entry,
-          files: preparedFiles,
-          status: "pending",
-        });
+        const pending = { id: entry.id, entry, files: preparedFiles, status: "pending" as const };
+        if (initialDose && type === "medication" && values.name?.trim() === initialDose.item.name) {
+          await recordDose(initialDose, pending);
+        } else {
+          await enqueue(pending);
+        }
       }
       onSaved();
     } catch (caught) {
@@ -535,11 +542,13 @@ function EntryForm({
 }
 
 function TodayView({
+  reminders,
   entries,
   onAdd,
   pet,
   onWalkSaved,
 }: {
+  reminders: React.ReactNode;
   pet: Pet;
   onWalkSaved: () => void;
   entries: Entry[];
@@ -573,6 +582,7 @@ function TodayView({
       </section>
 
       <WalkTimer key={petId} petId={petId} onSaved={onWalkSaved} />
+      {reminders}
       <QuickActions onSelect={onAdd} />
 
       <section>
@@ -675,11 +685,43 @@ function HistoryView({
   );
 }
 
+// API report boundaries are calendar dates, independent of the browser's local time.
+const reportDate = new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC", day: "numeric", month: "long" });
 const reportNumber = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const reportChange = new Intl.NumberFormat("ru-RU", {
   maximumFractionDigits: 2,
   signDisplay: "exceptZero",
 });
+
+function missingDayLabel(days: number, recorded?: number): string {
+  if (!Number.isInteger(days) || days <= 0 || recorded === undefined
+    || !Number.isInteger(recorded) || recorded < 0 || recorded > days) return "Нет данных";
+  return `${days - recorded} из ${days}`;
+}
+
+function MissingDays({ summary, report }: { summary: Summary; report?: HealthReport }) {
+  // ISO dates are parsed in UTC, so a change of local offset cannot shorten a calendar day.
+  const days = (Date.parse(summary.to_date) - Date.parse(summary.from_date)) / 86_400_000 + 1;
+  const current = report?.recorded_days?.current ?? summary.daily_counts.length;
+  const previous = report?.recorded_days?.previous;
+  return (
+    <section aria-labelledby="missing-days">
+      <div className="section-heading">
+        <h2 id="missing-days">Дни без записей</h2>
+      </div>
+      <div className="report-list">
+        <div>
+          <span>Выбранный период</span>
+          <strong>{missingDayLabel(days, current)}</strong>
+        </div>
+        <div>
+          <span>Прошлый период</span>
+          <strong>{missingDayLabel(report?.comparison.previous.period_days ?? days, previous)}</strong>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 function HealthMetrics({ report, canCompare }: { report: HealthReport; canCompare: boolean }) {
   const { comparison, recorded_days: recorded } = report;
@@ -697,7 +739,7 @@ function HealthMetrics({ report, canCompare }: { report: HealthReport; canCompar
       )}
       <p className="subtle-status">
         {canCompare
-          ? `Предыдущий период ${formatDay(`${previous.from_date}T12:00:00`)} — ${formatDay(`${previous.to_date}T12:00:00`)}. `
+          ? `Предыдущий период ${reportDate.format(new Date(previous.from_date))} — ${reportDate.format(new Date(previous.to_date))}. `
           : recorded ? "За прошлый период записей нет. "
           : "В этом отчёте нет данных о заполнении прошлого периода. "}
         Расчёт включает все календарные дни. По пропускам нельзя судить о самочувствии.
@@ -765,13 +807,18 @@ function FoodAssociations({ food_associations }: Pick<HealthReport, "food_associ
   );
 }
 
-function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) {
-  const today = new Date();
+function ReportView({ entries, online, timeZone }: { entries: Entry[]; online: boolean; timeZone?: string }) {
+  const calendarDay = useMemo(() => reportCalendar(timeZone), [timeZone]);
+  const today = calendarDay(new Date());
   const monthAgo = new Date(today);
-  monthAgo.setDate(today.getDate() - 30);
-  const [from, setFrom] = useState(dateInput(monthAgo));
-  const [to, setTo] = useState(dateInput(today));
-  const cachedSummary = useMemo(() => localSummary(entries, from, to), [entries, from, to]);
+  monthAgo.setUTCDate(monthAgo.getUTCDate() - 30);
+  const [customFrom, setFrom] = useState<string>();
+  const [customTo, setTo] = useState<string>();
+  const from = customFrom ?? monthAgo.toISOString().slice(0, 10);
+  const to = customTo ?? today;
+  const cachedSummary = useMemo(
+    () => localSummary(entries, from, to, calendarDay), [entries, from, to, calendarDay],
+  );
   const [serverSummary, setServerSummary] = useState<Summary>();
   const [serverHealth, setServerHealth] = useState<HealthReport>();
   const [healthError, setHealthError] = useState(false);
@@ -866,6 +913,9 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
         <strong>{summary.total_entries}</strong>
         <span>наблюдений за период</span>
       </section>
+      {validRange && (remote || !useServer || summaryError) && (
+        <MissingDays summary={summary} report={healthReport} />
+      )}
       {healthReport && (noRecords
         ? <EmptyState text="За выбранный период записей нет. По пропускам нельзя судить о самочувствии." />
         : <HealthMetrics report={healthReport} canCompare={canCompare} />
@@ -884,7 +934,7 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
                   style={{ height: `${Math.max(8, (item.count / maxDaily) * 100)}%` }}
                   title={`${item.date}: ${item.count}`}
                 />
-                <span>{new Date(`${item.date}T12:00:00`).getDate()}</span>
+                <span>{new Date(item.date).getUTCDate()}</span>
               </div>
             ))
           ) : (
@@ -938,7 +988,7 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
           <div className="weight-list">
             {summary.weight_series.slice(-6).reverse().map((item) => (
               <div key={item.occurred_at}>
-                <span>{formatDateTime(item.occurred_at)}</span>
+                <span>{formatDateTime(item.occurred_at, timeZone)}</span>
                 <strong>{item.weight_kg} кг</strong>
               </div>
             ))}
@@ -1073,7 +1123,10 @@ export default function App() {
 function Diary() {
   const [tab, setTab] = useState<Tab>("today");
   const [pet, setPet] = useState<Pet>();
+  const [timeZone, setTimeZone] = useState<string>();
   const [entries, setEntries] = useState<Entry[]>([]);
+  const schedule = useReminders(pet?.id);
+  const [dose, setDose] = useState<Dose>();
   const [formType, setFormType] = useState<EntryType>();
   const [editing, setEditing] = useState<Entry>();
   const [review, setReview] = useState<Entry>();
@@ -1085,10 +1138,12 @@ function Diary() {
   );
 
   const loadLocal = useCallback(async () => {
-    const [cachedEntries, cachedPet] = await Promise.all([
+    const [cachedEntries, cachedPet, cachedZone] = await Promise.all([
       getCachedEntries(),
       getMeta<Pet>("pet"),
+      getMeta<unknown>("timezone"),
     ]);
+    setTimeZone(validDiaryZone(cachedZone));
     setEntries(cachedEntries);
     if (cachedPet) setPet(cachedPet);
   }, []);
@@ -1121,6 +1176,7 @@ function Diary() {
       const bootstrap = await fetchBootstrap();
       await syncQueue(bootstrap, () => setSyncTick((value) => value + 1));
       await fetchAllEntries();
+      setTimeZone(validDiaryZone(bootstrap.timezone));
       setPet(bootstrap.pet);
       setOnline(true);
     } catch {
@@ -1177,6 +1233,7 @@ function Diary() {
   }, []);
 
   const closeForm = () => {
+    setDose(undefined);
     setReview(undefined);
     setFormType(undefined);
     setEditing(undefined);
@@ -1229,7 +1286,10 @@ function Diary() {
   return (
     <div className="app-shell">
       <Header pet={pet} pendingCount={pendingCount} online={online} onSync={synchronize} />
-      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} pet={pet} onWalkSaved={walkSaved} />}
+      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} pet={pet} onWalkSaved={walkSaved}
+        reminders={<MedicationReminders key={"reminders-" + pet.id} schedule={schedule} record={item => {
+          setDose(item); setFormType("medication");
+        }} />} />}
       {tab === "history" && (
         <HistoryView
           entries={entries}
@@ -1241,7 +1301,7 @@ function Diary() {
           }}
         />
       )}
-      {tab === "reports" && <ReportView entries={entries} online={online} />}
+      {tab === "reports" && <ReportView entries={entries} online={online} timeZone={timeZone} />}
       {tab === "settings" && <SettingsView pet={pet} onPetUpdated={setPet} />}
       <button className="floating-add" onClick={() => setFormType("note")} type="button" aria-label="Добавить">
         +
@@ -1251,9 +1311,11 @@ function Diary() {
       {formType && (
         <EntryForm
           editing={editing}
+          initialDose={dose}
           initialType={formType}
           pet={pet}
           onClose={closeForm}
+          recordDose={schedule.recordDose}
           onSaved={saved}
         />
       )}

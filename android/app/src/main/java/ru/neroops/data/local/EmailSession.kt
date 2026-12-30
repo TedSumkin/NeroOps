@@ -8,8 +8,8 @@ import ru.neroops.data.remote.service
 fun Profile.emailExpiry(): Long? =
     secret?.takeIf { it.startsWith("mail:") }?.substringAfter(':')?.substringBefore(':')?.toLong()
 
-fun Profile.expired(): Boolean =
-    emailExpiry()?.let { it <= System.currentTimeMillis() / 1000L } ?: false
+fun Profile.expired(nowSeconds: Long = System.currentTimeMillis() / 1000L): Boolean =
+    emailExpiry()?.let { it <= nowSeconds } ?: false
 
 fun Profile.openService(onUnauthorized: (() -> Unit)? = null): DiaryApi {
     require(!expired())

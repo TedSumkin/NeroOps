@@ -8,11 +8,13 @@ test("loads health analytics and keeps basic reports available after a failure o
     const from = url.searchParams.get("from") ?? "";
     const to = url.searchParams.get("to") ?? "";
     const empty = recorded?.current === 0;
+    const days = (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
     const summary: Summary = {
       from_date: from, to_date: to, total_entries: empty ? 0 : 3,
       counts_by_type: empty ? {} : { feeding: 3 },
       symptom_counts: {}, average_scores: empty ? {} : { energy: 1 }, weight_series: [],
-      daily_counts: empty ? [] : [{ date: from, count: 3 }],
+      daily_counts: empty ? [] : recorded?.current === 2
+        ? [{ date: from, count: 2 }, { date: to, count: 1 }] : [{ date: from, count: 3 }],
     };
     if (url.pathname.endsWith("/auth/status")) return route.fulfill({ json: { enabled: false } });
     if (url.pathname.endsWith("/bootstrap")) {
@@ -54,6 +56,10 @@ test("loads health analytics and keeps basic reports available after a failure o
         report.comparison.average_scores = {};
         report.food_associations = [];
       }
+      for (const period of [report.comparison.current, report.comparison.previous]) {
+        period.period_days = days;
+        period.symptom_free_days = days - period.symptom_days;
+      }
       return route.fulfill({ json: { ...report, recorded_days: recorded } });
     }
     return route.fulfill({ json: { status: "ok" } });
@@ -70,27 +76,40 @@ test("loads health analytics and keeps basic reports available after a failure o
   await page.getByLabel("По", { exact: true }).fill("2026-01-04");
   await selectedReport;
 
-  await expect(page.getByText("1 из 2", { exact: true })).toBeVisible();
+  const gaps = page.getByRole("region", { name: "Дни без записей" });
+  const checkGaps = async (current: string, previous: string) => {
+    await expect(gaps.getByText("Выбранный период").locator("..")).toContainText(current);
+    await expect(gaps.getByText("Прошлый период").locator("..")).toContainText(previous);
+  };
+  await expect(page.locator(".health-report-list").getByText("1 из 2", { exact: true })).toBeVisible();
+  await checkGaps("1 из 2", "1 из 2");
   await expect(page.getByText("Бодрость на прогулке", { exact: true })).toBeVisible();
   await expect(page.getByText("+1 к прошлому периоду", { exact: true })).toBeVisible();
   await expect(page.getByText("сухой корм", { exact: true })).toBeVisible();
 
   await expect(page.getByText(/Дней с записями за этот период — 1 из 2/)).toBeVisible();
   await expect(page.getByText(/По пропускам нельзя судить о самочувствии/)).toBeVisible();
+  recorded = { current: 2, previous: 2 };
+  await page.getByLabel("По", { exact: true }).fill("2026-01-06");
+  await page.getByLabel("По", { exact: true }).fill("2026-01-04");
+  await checkGaps("0 из 2", "0 из 2");
   recorded = { current: 1, previous: 0 };
   await page.getByLabel("По", { exact: true }).fill("2026-01-06");
   await expect(page.getByText(/За прошлый период записей нет/)).toBeVisible();
+  await checkGaps("3 из 4", "4 из 4");
   await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
   await expect(page.getByText("Дни без записанных симптомов")).toBeVisible();
   recorded = { current: 0, previous: 1 };
   await page.getByLabel("По", { exact: true }).fill("2026-01-07");
   await expect(page.getByText(/За выбранный период записей нет/)).toBeVisible();
+  await checkGaps("5 из 5", "4 из 5");
   await expect(page.getByText("Дни без записанных симптомов")).toHaveCount(0);
   await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
 
   recorded = undefined;
   await page.getByLabel("По", { exact: true }).fill("2026-01-08");
   await expect(page.getByText(/нет данных о заполнении прошлого периода/)).toBeVisible();
+  await checkGaps("5 из 6", "Нет данных");
   await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
   await expect(page.getByText("Дни без записанных симптомов")).toBeVisible();
 
@@ -98,6 +117,7 @@ test("loads health analytics and keeps basic reports available after a failure o
   await page.getByLabel("По", { exact: true }).fill("2026-01-05");
   await expect(page.getByText("Не удалось загрузить аналитику здоровья")).toBeVisible();
   await expect(page.getByText("Общая бодрость", { exact: true })).toBeVisible();
+  await checkGaps("2 из 3", "Нет данных");
   await expect(page.locator(".score-report").getByText("1", { exact: true })).toBeVisible();
 
   await context.setOffline(true);
@@ -180,3 +200,78 @@ for (const scenario of ["delayed", "failed", "deleted", "created", "queued"] as 
     await expect(page.getByText("Симптомы после кормления")).toHaveCount(0);
   });
 }
+
+test.describe("diary time zone", () => {
+  test.use({ timezoneId: "UTC" });
+
+  test("keeps Moscow dates and missing days offline, after restart and on summary failure", async ({ page, context }) => {
+    await page.clock.setFixedTime(new Date("2026-01-02T22:00:00Z"));
+    const entries = [
+      "2026-01-02T20:59:59Z", // Outside January 3 in Moscow.
+      "2026-01-02T21:30:00Z",
+      "2026-01-04T00:00:00Z", // January 4 in Moscow.
+    ].map((occurred_at, index) => ({
+      id: String(index), pet_id: "pet", type: "weight", note: null,
+      occurred_at, payload: { weight_kg: 24 + index }, attachments: [],
+    }));
+    let unavailable = false;
+    let summaryFailure = false;
+    await page.route("**/api/v1/**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/auth/status")) return route.fulfill({ json: { enabled: false } });
+      if (unavailable) return route.abort("connectionrefused");
+      if (url.pathname.endsWith("/bootstrap")) return route.fulfill({ json: {
+        pet: { id: "pet", name: "Неро", species: "dog", breed: null, birth_date: null },
+        entry_types: [], recent_entries: entries, timezone: "Europe/Moscow",
+        server_time: new Date().toISOString(),
+      } });
+      if (url.pathname.endsWith("/entries")) return route.fulfill({ json: { items: entries, total: 3 } });
+      if (url.pathname.endsWith("/reports/health")) return route.fulfill({ status: 503 });
+      if (url.pathname.endsWith("/reports/summary")) {
+        if (summaryFailure) return route.fulfill({ status: 503 });
+        return route.fulfill({ json: {
+          from_date: url.searchParams.get("from"), to_date: url.searchParams.get("to"),
+          total_entries: 1, counts_by_type: { weight: 1 }, symptom_counts: {}, average_scores: {},
+          daily_counts: [{ date: "2026-01-03", count: 1 }],
+          weight_series: [{ occurred_at: entries[1].occurred_at, weight_kg: 25 }],
+        } });
+      }
+      return route.fulfill({ json: { status: "ok" } });
+    });
+
+    const report = page.getByRole("button", { name: "Отчёты" });
+    const start = page.getByLabel("С", { exact: true });
+    const end = page.getByLabel("По", { exact: true });
+    const assertJanuaryThird = async () => {
+      await expect(page.locator(".report-lead strong")).toHaveText("1");
+      await expect(page.locator(".weight-list")).toContainText("25 кг");
+      await expect(page.locator(".weight-list")).toContainText("00:30");
+      await expect(page.locator(".bar-column span")).toHaveText("3");
+      await expect(page.getByRole("region", { name: "Дни без записей" })).toContainText("0 из 1");
+    };
+    await page.goto("/");
+    await report.click();
+    await expect(start).toHaveValue("2025-12-04");
+    await expect(end).toHaveValue("2026-01-03");
+    await start.fill("2026-01-03");
+    await assertJanuaryThird();
+    await context.setOffline(true);
+    await expect(page.getByText(/Аналитика здоровья требует связи/)).toBeVisible();
+    await assertJanuaryThird();
+
+    // The dev server still serves the app shell, but the diary is unreachable.
+    unavailable = true;
+    await context.setOffline(false);
+    await page.reload();
+    await report.click();
+    await expect(page.getByText(/Аналитика здоровья требует связи/)).toBeVisible();
+    await expect(end).toHaveValue("2026-01-03");
+    await start.fill("2026-01-03");
+    await assertJanuaryThird();
+    unavailable = false;
+    summaryFailure = true;
+    await page.getByRole("button", { name: "Офлайн" }).click();
+    await expect(page.getByText(/Не удалось загрузить сводку/)).toBeVisible();
+    await assertJanuaryThird();
+  });
+});
