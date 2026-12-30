@@ -334,6 +334,7 @@ function EntryFieldControl({
 }
 
 function EntryForm({
+  recordDose,
   initialDose,
   pet,
   initialType,
@@ -346,7 +347,8 @@ function EntryForm({
   initialType: EntryType;
   editing?: Entry;
   onClose: () => void;
-  onSaved: (recorded?: Dose) => void;
+  recordDose: ReturnType<typeof useReminders>["recordDose"];
+  onSaved: () => void;
 }) {
   const [type, setType] = useState<EntryType>(editing?.type ?? initialType);
   const [occurredAt, setOccurredAt] = useState(
@@ -430,14 +432,14 @@ function EntryForm({
           const prepared = await prepareFile(file);
           preparedFiles.push({ id: crypto.randomUUID(), ...prepared });
         }
-        await enqueue({
-          id: entry.id,
-          entry,
-          files: preparedFiles,
-          status: "pending",
-        });
+        const pending = { id: entry.id, entry, files: preparedFiles, status: "pending" as const };
+        if (initialDose && type === "medication" && values.name?.trim() === initialDose.item.name) {
+          await recordDose(initialDose, pending);
+        } else {
+          await enqueue(pending);
+        }
       }
-      onSaved(type === "medication" && values.name?.trim() === initialDose?.item.name ? initialDose : undefined);
+      onSaved();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Не удалось сохранить запись");
     } finally {
@@ -1236,10 +1238,8 @@ export default function App() {
           initialType={formType}
           pet={pet}
           onClose={closeForm}
-          onSaved={recorded => {
-            if (recorded) void schedule.handle(recorded);
-            void saved();
-          }}
+          recordDose={schedule.recordDose}
+          onSaved={saved}
         />
       )}
     </div>

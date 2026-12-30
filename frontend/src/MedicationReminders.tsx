@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { getMeta, setMeta } from "./db";
+import { enqueue, getMeta, setMeta } from "./db";
+import { diaryDatabase } from "./session";
+import type { QueueItem } from "./types";
 import { calendar, occurrence, reminder, type Reminder } from "./reminders";
 import { formatDateTime, toLocalDateTimeInput } from "./utils";
 import "./reminders.css";
@@ -24,12 +26,13 @@ export function useReminders(petId?: string) {
   const [now, setNow] = useState(new Date());
   const [problem, setProblem] = useState("");
   const [access, setAccess] = useState(permission);
-  const refresh = useCallback(async (change?: Change) => {
+  const channelKey = diaryDatabase() + ":reminders:" + petId;
+  const refresh = useCallback(async (change?: Change, pending?: QueueItem) => {
     if (!petId) return false;
     const key = "reminders:" + petId;
     try {
       // Keep the entire read/modify/notify cycle serialized between tabs.
-      await navigator.locks.request(key, async () => {
+      await navigator.locks.request(channelKey, async () => {
         const saved = await getMeta<Reminder[]>(key) ?? [];
         if ((await getMeta<{ id: string }>("pet"))?.id !== petId) {
           if (change) throw new Error();
@@ -41,7 +44,10 @@ export function useReminders(petId?: string) {
         setAccess(permission());
         const due = next.filter(item => occurrence(item, instant).notify);
         let warning = "";
-        if (permission() === "granted" && due.length) {
+        if (pending) {
+          // A crash must not leave a queued dose with a still actionable reminder.
+          await enqueue(pending, { key, value: next });
+        } else if (permission() === "granted" && due.length) {
           try {
             // A single generic notification covers concurrent reminders.
             await notify("neroops-reminder-" + due[0].id);
@@ -51,27 +57,28 @@ export function useReminders(petId?: string) {
             warning = "Браузер не показал уведомление. Проверьте разрешения.";
           }
         }
-        if (dirty) await setMeta(key, next);
+        if (!pending && dirty) await setMeta(key, next);
         setSnapshot({ petId, items: next });
         setProblem(warning);
         setNow(instant);
       });
       if (change && "BroadcastChannel" in window) {
-        const channel = new BroadcastChannel(key);
+        const channel = new BroadcastChannel(channelKey);
         channel.postMessage("changed");
         channel.close();
       }
       return true;
-    } catch {
+    } catch (error) {
+      if (pending) throw error;
       setProblem("Не удалось обновить напоминания. Проверьте хранилище и версию браузера.");
       return false;
     }
-  }, [petId]);
+  }, [petId, channelKey]);
   useEffect(() => {
     if (!petId) return;
     const load = () => { void refresh(); };
     const timer = setInterval(load, 15_000);
-    const channel = "BroadcastChannel" in window ? new BroadcastChannel("reminders:" + petId) : null;
+    const channel = "BroadcastChannel" in window ? new BroadcastChannel(channelKey) : null;
     if (channel) channel.onmessage = load;
     window.addEventListener("focus", load);
     document.addEventListener("visibilitychange", load);
@@ -82,11 +89,20 @@ export function useReminders(petId?: string) {
       window.removeEventListener("focus", load);
       document.removeEventListener("visibilitychange", load);
     };
-  }, [petId, refresh]);
-  const handle = ({ item, day }: Dose) => refresh(rows => rows.map(row =>
-    row.id === item.id && occurrence(row, new Date()).due === day ? { ...row, handled: day } : row,
-  ));
-  return { items, now, problem, access, refresh, handle };
+  }, [petId, channelKey, refresh]);
+  const handle = ({ item, day }: Dose, pending?: QueueItem) => refresh(rows => {
+    const current = rows.find(row => row.id === item.id);
+    if (!current || current.name !== item.name || occurrence(current, new Date()).due !== day) {
+      throw new Error("Напоминание уже обработано или изменено. Проверьте дневник.");
+    }
+    return rows.map(row => row === current ? { ...row, handled: day } : row);
+  }, pending);
+  const recordDose = async (dose: Dose, pending: QueueItem) => {
+    if (pending.entry.pet_id !== petId || !await handle(dose, pending)) {
+      throw new Error("Проверьте, что открыт нужный дневник.");
+    }
+  };
+  return { items, now, problem, access, refresh, handle, recordDose };
 }
 
 function download(item: Reminder) {
@@ -114,8 +130,7 @@ export function MedicationReminders({ schedule, record }: {
   const dueCount = rows.filter(row => row.due).length;
   const edit = (item?: Reminder) => {
     setError("");
-    const next = item && occurrence(item, now).next;
-    if (item) setDraft(next ? { ...item, start: toLocalDateTimeInput(next) } : item);
+    if (item) setDraft(item);
     else setDraft({ id: "", name: "", start: toLocalDateTimeInput(new Date(Date.now() + 3600000)),
       daily: false, enabled: true });
   };
@@ -124,10 +139,15 @@ export function MedicationReminders({ schedule, record }: {
     setBusy(true);
     try {
       const entry = reminder(draft.name, draft.start, draft.daily);
-      if (new Date(entry.start) <= new Date()) throw new Error("Выберите время в будущем.");
+      const original = items.find(item => item.id === draft.id);
+      const rename = original && original.start === draft.start && original.daily === draft.daily;
+      if (!rename && new Date(entry.start) <= new Date()) throw new Error("Выберите время в будущем.");
       const ok = await refresh(rows => {
-        if (draft.id && !rows.some(item => item.id === draft.id)) throw new Error();
-        return [entry, ...rows.filter(item => item.id !== draft.id)];
+        const current = rows.find(item => item.id === draft.id);
+        if (draft.id && !current) throw new Error();
+        const saved = current && rename ? { ...current, name: entry.name } :
+          { ...entry, enabled: current?.enabled ?? true };
+        return [saved, ...rows.filter(item => item.id !== draft.id)];
       });
       if (ok) setDraft(undefined);
     } catch (cause) {
