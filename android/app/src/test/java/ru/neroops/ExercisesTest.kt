@@ -22,11 +22,25 @@ class ExercisesTest {
         assertEquals(item, item.checkedFor(pet))
         assertThrows(IllegalArgumentException::class.java) { item.checkedFor(id) }
         assertThrows(IllegalArgumentException::class.java) { item.copy(name = " ").checkedFor(pet) }
-        assertThrows(IllegalArgumentException::class.java) { item.copy(videos = links + links).checkedFor(pet) }
+        assertThrows(IllegalArgumentException::class.java) {
+            item.copy(videos = links + links).checkedFor(pet)
+        }
         assertEquals(emptyList<String>(), exerciseDraft(pet, " Рядом ", "").videos)
         assertEquals(links, exerciseDraft(pet, " Рядом ", links.joinToString("\n")).videos)
-        for (bad in listOf("http://example.org", "https://u:p@example.org", "https:///x", "https://host:0", "javascript:alert(1)", "https://a\\b.example", "https://a.test/hi there", "intent://video")) {
-            assertThrows(bad, IllegalArgumentException::class.java) { exerciseDraft(pet, "Сидеть", bad) }
+        for (bad in
+            listOf(
+                "http://example.org",
+                "https://u:p@example.org",
+                "https:///x",
+                "https://host:0",
+                "javascript:alert(1)",
+                "https://a\\b.example",
+                "https://a.test/hi there",
+                "intent://video",
+            )) {
+            assertThrows(bad, IllegalArgumentException::class.java) {
+                exerciseDraft(pet, "Сидеть", bad)
+            }
         }
     }
 
@@ -35,15 +49,24 @@ class ExercisesTest {
         val name = "Рядом, шаг"
         val once = appendExercise("Лежать", name)
         assertEquals(once, appendExercise(once, name))
-        assertEquals("""["Лежать","Рядом, шаг"]""", buildPayload("training", mapOf("duration_minutes" to "8", "commands" to once))["commands"].toString())
+        assertEquals(
+            """["Лежать","Рядом, шаг"]""",
+            buildPayload("training", mapOf("duration_minutes" to "8", "commands" to once))[
+                    "commands"]
+                .toString(),
+        )
     }
 
     @Test
     fun protectedApiSendsVersionOnEditAndDelete() = runBlocking {
         val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
-        val trust = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
+        val trust =
+            HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
         val tls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
-        val http = OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
+        val http =
+            OkHttpClient.Builder()
+                .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
+                .build()
         MockWebServer().use { host ->
             host.useHttps(tls.sslSocketFactory(), false)
             val api = service(host.url("/").toString(), "tester", "synthetic", http)

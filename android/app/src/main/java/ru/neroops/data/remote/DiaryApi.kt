@@ -84,7 +84,24 @@ interface DiaryApi {
         @Query("to") to: String,
     ): Response<Report>
 
-    @Streaming @GET("export") suspend fun export(): Response<ResponseBody>
+    @GET("exercises") suspend fun exercises(): Response<List<Exercise>>
+
+    @POST("exercises") suspend fun addExercise(@Body draft: ExerciseDraft): Response<Exercise>
+
+    @PUT("exercises/{id}")
+    suspend fun updateExercise(
+        @Path("id") id: String,
+        @Header("If-Match") etag: String,
+        @Body draft: ExerciseDraft,
+    ): Response<Exercise>
+
+    @DELETE("exercises/{id}")
+    suspend fun removeExercise(
+        @Path("id") id: String,
+        @Header("If-Match") etag: String,
+    ): Response<Unit>
+
+    @Streaming @GET("export?include_exercises=true") suspend fun export(): Response<ResponseBody>
 }
 
 fun origin(text: String): String {
