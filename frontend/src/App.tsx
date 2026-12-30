@@ -1033,6 +1033,22 @@ function Navigation({ active, onChange }: { active: Tab; onChange: (tab: Tab) =>
 }
 
 export default function App() {
+  const [storageError, setError] = useState("");
+  useEffect(() => {
+    const report = (event: Event) => setError((event as CustomEvent<string>).detail);
+    window.addEventListener("neroops-storage-error", report);
+    return () => window.removeEventListener("neroops-storage-error", report);
+  }, []);
+  if (storageError) return (
+    <main className="app-shell">
+      <p role="alert">{storageError}</p>
+      <button className="primary-button" onClick={() => location.reload()}>Повторить</button>
+    </main>
+  );
+  return <Diary />;
+}
+
+function Diary() {
   const [tab, setTab] = useState<Tab>("today");
   const [pet, setPet] = useState<Pet>();
   const [entries, setEntries] = useState<Entry[]>([]);

@@ -82,6 +82,9 @@ test("keeps a failed entry across reload and synchronizes it once", async ({ pag
   await expect(page.getByText("Офлайн-наблюдение")).toBeVisible();
   await expect(page.getByText("Не отправлено")).toBeVisible();
 
+  // A restored failed state may render before decryption and the first
+  // connected retry finish. Observe that attempt before re-enabling writes.
+  await expect.poll(() => createRequests).toBeGreaterThanOrEqual(2);
   rejectCreates = false;
   await page.getByRole("button", { name: /в очереди/ }).click();
   await expect(page.getByText("Сохранено")).toBeVisible();

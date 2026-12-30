@@ -57,6 +57,8 @@ test("upgrades the v1 queue, blobs and pet metadata together and survives a rest
       reminders: await api.getMeta("reminders:one"),
       queue: [queued.entry.note, queued.status, a.name, a.blob.type, await a.blob.text(),
         b.blob.name, b.blob.lastModified, await b.blob.text()],
+      parts: await Promise.all((raw[1][0].parts || []).map(async (part: Blob) =>
+        part.size > 28 && !(await part.text()).includes("private bytes"))),
       sealed: raw.every(rows => rows.length && rows.every(row =>
         row.data instanceof ArrayBuffer && row.iv instanceof Uint8Array &&
         !JSON.stringify(row).includes("private") && !row.files && !row.payload)),
@@ -67,7 +69,7 @@ test("upgrades the v1 queue, blobs and pet metadata together and survives a rest
   expect(result).toEqual({
     note: "private note", profile: {pet:"private"}, reminders:["private medication"], timer:true,
     queue:["private note","failed","private.pdf","application/pdf","private bytes","кадр.png",55,"image"],
-    sealed:true, key:["AES-GCM", false], version:2,
+    parts:[true,true], sealed:true, key:["AES-GCM", false], version:2,
   });
 });
 
@@ -101,3 +103,27 @@ for (const damage of ["key", "swap", "bytes"]) {
     expect(result).toEqual([true,2]);
   });
 }
+
+test("refuses a blocked upgrade and retries after the v1 tab closes", async ({ page }) => {
+  await storagePage(page);
+  const result = await page.evaluate(async () => {
+    const db = await import(location.origin + "/src/db.ts");
+    const old = await new Promise<IDBDatabase>((resolve,reject) => {
+      const op = indexedDB.open("neroops",1);
+      op.onupgradeneeded = () => op.result.createObjectStore("meta");
+      op.onerror = () => reject(op.error);
+      op.onsuccess = () => resolve(op.result);
+    });
+    const blocked = await db.setMeta("pet", "early").then(() => false, () => true);
+    old.close();
+    const before = await db.getMeta("pet");
+    await db.setMeta("pet","ready");
+    const legacy = await new Promise<string>((resolve) => {
+      const op = indexedDB.open("neroops",1);
+      op.onerror = () => resolve(op.error?.name ?? "error");
+      op.onsuccess = () => resolve("opened");
+    });
+    return [blocked, before === undefined, await db.getMeta("pet"), legacy];
+  });
+  expect(result).toEqual([true,true,"ready","VersionError"]);
+});

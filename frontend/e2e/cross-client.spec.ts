@@ -112,10 +112,16 @@ for (const attachmentConfirmed of [true, false]) {
         return route.fulfill({ json: { ...posted[0], version: 2 } });
       await reads(route, posted);
     });
-    await history(page);
+    // Populate the earlier database before opening the upgraded client.
+    await page.route("**/legacy-diary", route => route.fulfill({ contentType: "text/html", body: "v1" }));
+    await page.goto("/legacy-diary");
     await page.evaluate(async ({ entry, oldFile }) => {
       await new Promise<void>((resolve, reject) => {
         const request = indexedDB.open("neroops", 1);
+        request.onupgradeneeded = () => {
+          for (const store of ["queue", "entries"]) request.result.createObjectStore(store, { keyPath:"id" });
+          request.result.createObjectStore("meta");
+        };
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const db = request.result;
