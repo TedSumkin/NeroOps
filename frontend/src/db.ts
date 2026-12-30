@@ -50,8 +50,11 @@ export async function getCachedEntries(): Promise<Entry[]> {
   );
 }
 
-export function enqueue(item: QueueItem): Promise<void> {
-  return diary(storage => storage.write(putQueueItem(item)));
+export function enqueue(item: QueueItem, meta?: { key: string; value: unknown }): Promise<void> {
+  // A recorded dose and the handled reminder must commit or roll back together.
+  const changes = putQueueItem(item);
+  if (meta) changes.push(["meta", meta.key, meta.value]);
+  return diary(storage => storage.write(changes));
 }
 
 export function getQueue(): Promise<QueueItem[]> {
