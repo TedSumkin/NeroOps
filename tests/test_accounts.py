@@ -268,3 +268,25 @@ def test_expiry_limits_and_atomic_consumption(site, tmp_path):
         reply = post(c, "login", email=B, password="bad")
         assert reply.status_code in (401, 429)
     assert reply.status_code == 429
+
+
+def test_public_gateway_only_opens_for_account_aware_server(site):
+    client, _ = site
+    assert client.get(AUTH + "/ready").status_code == 204
+    assert client.get(API + "/entries").status_code == 401
+
+
+def test_owner_api_refuses_requests_from_account_gateway():
+    with TestClient(app) as client:
+        assert client.get(AUTH + "/ready").status_code == 403
+        headers = {"X-NeroOps-Require-Accounts": "yes"}
+        assert client.get(API + "/bootstrap", headers=headers).status_code == 403
+
+
+def test_account_mode_requires_https_and_verified_transport_for_external_mail():
+    with pytest.raises(ValueError):
+        Settings(account_origin="http://diary.example.org")
+    with pytest.raises(ValueError):
+        Settings(account_origin=ORIGIN, smtp_host="smtp.example.org")
+    config = Settings(account_origin=ORIGIN, smtp_host="smtp.example.org", smtp_starttls=True)
+    assert config.smtp_starttls
