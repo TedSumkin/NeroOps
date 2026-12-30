@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fetchAllEntries } from "./api";
-import { cacheEntries } from "./db";
+import { fetchAllEntries, fetchBootstrap } from "./api";
+import { cacheEntries, setMeta } from "./db";
 
 vi.mock("./db", () => ({
   cacheEntries: vi.fn(),
+  setMeta: vi.fn(),
   getCachedEntries: async () => [
     { id: "0", sync_status: "synced" },
     { id: "200", sync_status: "synced" },
@@ -89,4 +90,17 @@ it.each([412, 428])("preserves edits and provides a recovery action for %s", asy
   vi.stubGlobal("fetch", async () => new Response("proxy", { status }));
   await expect(updateEntry("id", { note: "my draft", occurred_at: "", payload: {} }, 2))
     .rejects.toThrow(/обновите/i);
+});
+
+it.each([
+  ["Europe/Moscow", "Europe/Moscow"],
+  [undefined, null],
+  ["Bad/Zone", null],
+  [123, null],
+])("saves a usable diary timezone or falls back to device time for %s", async (timezone, expected) => {
+  vi.stubGlobal("fetch", async () => Response.json({
+    pet: { id: "pet" }, timezone, recent_entries: [], entry_types: [],
+  }));
+  await fetchBootstrap();
+  expect(setMeta).toHaveBeenCalledWith("timezone", expected);
 });

@@ -6,6 +6,9 @@ import java.time.ZoneId
 import kotlinx.serialization.json.*
 import ru.neroops.data.remote.*
 
+fun missingDayCount(periodDays: Int, recorded: Int?): Int? =
+    recorded?.takeIf { periodDays > 0 && it in 0..periodDays }?.let { periodDays - it }
+
 // A write between the summary and analysis requests can change the covered dates.
 fun Summary.matchesCoverage(days: RecordedDays?): Boolean =
     days == null ||

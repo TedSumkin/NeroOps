@@ -28,12 +28,13 @@ import { WalkTimer } from "./WalkTimer";
 import { QueueReview } from "./QueueReview";
 import type { Entry, EntryType, HealthReport, Pet, QueuedFile, Summary, SyncStatus } from "./types";
 import {
-  dateInput,
   formatDateTime,
   formatDay,
   localDateKey,
   prepareFile,
+  reportCalendar,
   toLocalDateTimeInput,
+  validDiaryZone,
 } from "./utils";
 
 type Tab = "today" | "history" | "reports" | "settings";
@@ -93,19 +94,18 @@ function payloadSummary(entry: Entry): string {
   }
 }
 
-function localSummary(entries: Entry[], from: string, to: string): Summary {
-  const filtered = entries.filter((entry) => {
-    const day = localDateKey(entry.occurred_at);
-    return day >= from && day <= to;
-  });
+function localSummary(entries: Entry[], from: string, to: string, calendarDay: (date: Date) => string): Summary {
+  let total = 0;
   const counts: Record<string, number> = {};
   const symptoms: Record<string, number> = {};
   const scoreValues: Record<string, number[]> = {};
   const daily: Record<string, number> = {};
   const weight: Summary["weight_series"] = [];
-  for (const entry of filtered) {
+  for (const entry of entries) {
+    const day = calendarDay(new Date(entry.occurred_at));
+    if (day < from || day > to) continue;
+    total++;
     counts[entry.type] = (counts[entry.type] ?? 0) + 1;
-    const day = localDateKey(entry.occurred_at);
     daily[day] = (daily[day] ?? 0) + 1;
     if (entry.type === "symptom") {
       const category = String(entry.payload.category);
@@ -140,7 +140,7 @@ function localSummary(entries: Entry[], from: string, to: string): Summary {
   return {
     from_date: from,
     to_date: to,
-    total_entries: filtered.length,
+    total_entries: total,
     counts_by_type: counts,
     symptom_counts: symptoms,
     average_scores: averages,
@@ -672,11 +672,43 @@ function HistoryView({
   );
 }
 
+// API report boundaries are calendar dates, independent of the browser's local time.
+const reportDate = new Intl.DateTimeFormat("ru-RU", { timeZone: "UTC", day: "numeric", month: "long" });
 const reportNumber = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const reportChange = new Intl.NumberFormat("ru-RU", {
   maximumFractionDigits: 2,
   signDisplay: "exceptZero",
 });
+
+function missingDayLabel(days: number, recorded?: number): string {
+  if (!Number.isInteger(days) || days <= 0 || recorded === undefined
+    || !Number.isInteger(recorded) || recorded < 0 || recorded > days) return "Нет данных";
+  return `${days - recorded} из ${days}`;
+}
+
+function MissingDays({ summary, report }: { summary: Summary; report?: HealthReport }) {
+  // ISO dates are parsed in UTC, so a change of local offset cannot shorten a calendar day.
+  const days = (Date.parse(summary.to_date) - Date.parse(summary.from_date)) / 86_400_000 + 1;
+  const current = report?.recorded_days?.current ?? summary.daily_counts.length;
+  const previous = report?.recorded_days?.previous;
+  return (
+    <section aria-labelledby="missing-days">
+      <div className="section-heading">
+        <h2 id="missing-days">Дни без записей</h2>
+      </div>
+      <div className="report-list">
+        <div>
+          <span>Выбранный период</span>
+          <strong>{missingDayLabel(days, current)}</strong>
+        </div>
+        <div>
+          <span>Прошлый период</span>
+          <strong>{missingDayLabel(report?.comparison.previous.period_days ?? days, previous)}</strong>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 function HealthMetrics({ report, canCompare }: { report: HealthReport; canCompare: boolean }) {
   const { comparison, recorded_days: recorded } = report;
@@ -694,7 +726,7 @@ function HealthMetrics({ report, canCompare }: { report: HealthReport; canCompar
       )}
       <p className="subtle-status">
         {canCompare
-          ? `Предыдущий период ${formatDay(`${previous.from_date}T12:00:00`)} — ${formatDay(`${previous.to_date}T12:00:00`)}. `
+          ? `Предыдущий период ${reportDate.format(new Date(previous.from_date))} — ${reportDate.format(new Date(previous.to_date))}. `
           : recorded ? "За прошлый период записей нет. "
           : "В этом отчёте нет данных о заполнении прошлого периода. "}
         Расчёт включает все календарные дни. По пропускам нельзя судить о самочувствии.
@@ -762,13 +794,18 @@ function FoodAssociations({ food_associations }: Pick<HealthReport, "food_associ
   );
 }
 
-function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) {
-  const today = new Date();
+function ReportView({ entries, online, timeZone }: { entries: Entry[]; online: boolean; timeZone?: string }) {
+  const calendarDay = useMemo(() => reportCalendar(timeZone), [timeZone]);
+  const today = calendarDay(new Date());
   const monthAgo = new Date(today);
-  monthAgo.setDate(today.getDate() - 30);
-  const [from, setFrom] = useState(dateInput(monthAgo));
-  const [to, setTo] = useState(dateInput(today));
-  const cachedSummary = useMemo(() => localSummary(entries, from, to), [entries, from, to]);
+  monthAgo.setUTCDate(monthAgo.getUTCDate() - 30);
+  const [customFrom, setFrom] = useState<string>();
+  const [customTo, setTo] = useState<string>();
+  const from = customFrom ?? monthAgo.toISOString().slice(0, 10);
+  const to = customTo ?? today;
+  const cachedSummary = useMemo(
+    () => localSummary(entries, from, to, calendarDay), [entries, from, to, calendarDay],
+  );
   const [serverSummary, setServerSummary] = useState<Summary>();
   const [serverHealth, setServerHealth] = useState<HealthReport>();
   const [healthError, setHealthError] = useState(false);
@@ -863,6 +900,9 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
         <strong>{summary.total_entries}</strong>
         <span>наблюдений за период</span>
       </section>
+      {validRange && (remote || !useServer || summaryError) && (
+        <MissingDays summary={summary} report={healthReport} />
+      )}
       {healthReport && (noRecords
         ? <EmptyState text="За выбранный период записей нет. По пропускам нельзя судить о самочувствии." />
         : <HealthMetrics report={healthReport} canCompare={canCompare} />
@@ -881,7 +921,7 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
                   style={{ height: `${Math.max(8, (item.count / maxDaily) * 100)}%` }}
                   title={`${item.date}: ${item.count}`}
                 />
-                <span>{new Date(`${item.date}T12:00:00`).getDate()}</span>
+                <span>{new Date(item.date).getUTCDate()}</span>
               </div>
             ))
           ) : (
@@ -935,7 +975,7 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
           <div className="weight-list">
             {summary.weight_series.slice(-6).reverse().map((item) => (
               <div key={item.occurred_at}>
-                <span>{formatDateTime(item.occurred_at)}</span>
+                <span>{formatDateTime(item.occurred_at, timeZone)}</span>
                 <strong>{item.weight_kg} кг</strong>
               </div>
             ))}
@@ -1059,6 +1099,7 @@ function Navigation({ active, onChange, onAdd }: {
 export default function App() {
   const [tab, setTab] = useState<Tab>("today");
   const [pet, setPet] = useState<Pet>();
+  const [timeZone, setTimeZone] = useState<string>();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [formType, setFormType] = useState<EntryType>();
   const [editing, setEditing] = useState<Entry>();
@@ -1071,10 +1112,12 @@ export default function App() {
   );
 
   const loadLocal = useCallback(async () => {
-    const [cachedEntries, cachedPet] = await Promise.all([
+    const [cachedEntries, cachedPet, cachedZone] = await Promise.all([
       getCachedEntries(),
       getMeta<Pet>("pet"),
+      getMeta<unknown>("timezone"),
     ]);
+    setTimeZone(validDiaryZone(cachedZone));
     setEntries(cachedEntries);
     if (cachedPet) setPet(cachedPet);
   }, []);
@@ -1107,6 +1150,7 @@ export default function App() {
       const bootstrap = await fetchBootstrap();
       await syncQueue(bootstrap, () => setSyncTick((value) => value + 1));
       await fetchAllEntries();
+      setTimeZone(validDiaryZone(bootstrap.timezone));
       setPet(bootstrap.pet);
       setOnline(true);
     } catch {
@@ -1227,7 +1271,7 @@ export default function App() {
           }}
         />
       )}
-      {tab === "reports" && <ReportView entries={entries} online={online} />}
+      {tab === "reports" && <ReportView entries={entries} online={online} timeZone={timeZone} />}
       {tab === "settings" && <SettingsView pet={pet} onPetUpdated={setPet} />}
       <Navigation active={tab} onChange={setTab} onAdd={() => setFormType("note")} />
       {review && <QueueReview entry={review} close={closeForm} saved={saved} />}
