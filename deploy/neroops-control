@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+case "${SSH_ORIGINAL_COMMAND-}" in
+    start|stop|status) action=$SSH_ORIGINAL_COMMAND ;;
+    *) echo "Allowed commands: start, stop, status" >&2; exit 2 ;;
+esac
+
+exec 9>/run/lock/neroops-control.lock
+flock -w 35 9
+inspected=$(docker inspect --type container \
+    --format '{{.Id}} {{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}' \
+    neroops-neroops-1)
+container=${inspected%% *}
+test "${inspected#* }" = neroops/neroops
+case "$container" in
+    ''|*[!0-9a-f]*) exit 1 ;;
+esac
+test "${#container}" -eq 64
+
+case "$action" in
+    start)
+        docker start "$container" >/dev/null
+        for i in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:18000/api/v1/health >/dev/null 2>&1; then
+                echo 'NeroOps is running'
+                exit 0
+            fi
+            sleep 1
+        done
+        echo 'NeroOps health check failed' >&2
+        exit 1
+        ;;
+    stop)
+        docker stop --time 25 "$container" >/dev/null
+        test "$(docker inspect --type container --format '{{.State.Running}}' "$container")" = false
+        echo 'NeroOps is stopped'
+        ;;
+    status)
+        docker inspect --type container \
+            --format 'NeroOps {{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}' \
+            "$container"
+        ;;
+esac

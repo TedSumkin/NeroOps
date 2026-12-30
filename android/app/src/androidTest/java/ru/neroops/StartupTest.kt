@@ -13,10 +13,12 @@ class StartupTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun startsWithAnEmptyLogin() {
-        compose.onNodeWithText("Адрес сервера").assertIsDisplayed()
+    fun loginOnlyAsksForCredentials() {
         compose.onNodeWithText("Логин").assertIsDisplayed()
         compose.onNodeWithText("Пароль").assertIsDisplayed()
         compose.onNodeWithText("Подключить дневник").assertIsDisplayed()
+        compose.onNodeWithText("Адрес сервера").assertDoesNotExist()
+        if (BuildConfig.SERVER_ADDRESS.isNotEmpty())
+            compose.onNodeWithText(BuildConfig.SERVER_ADDRESS).assertDoesNotExist()
     }
 }

@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -16,6 +17,36 @@ val signing = Properties().apply {
     if (propertiesFile.isFile) propertiesFile.inputStream().use { load(it) }
 }
 
+val configuredServerAddress = providers
+    .fileContents(rootProject.layout.projectDirectory.file("neroops.local.properties"))
+    .asText
+    .orElse("")
+    .map { content ->
+        val settings = Properties().apply { load(content.reader()) }
+        val address = settings.getProperty("server.address", "").trim()
+        if (address.isEmpty()) return@map ""
+        val uri = runCatching { URI(address) }.getOrNull()
+        val host = uri?.host.orEmpty()
+        val canonicalHost = if (host.matches(Regex("[0-9.]+"))) {
+            val octets = host.split('.')
+            octets.size == 4 && octets.all { octet ->
+                val value = octet.toIntOrNull()
+                value != null && value in 0..255 && value.toString() == octet
+            }
+        } else host.isNotEmpty()
+        require(
+            uri != null && uri.scheme.equals("https", ignoreCase = true) && canonicalHost &&
+                uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+                !uri.rawAuthority.endsWith(":") &&
+                uri.rawPath.orEmpty() in setOf("", "/") && (uri.port == -1 || uri.port in 1..65535)
+        ) {
+            "server.address in neroops.local.properties must be an HTTPS origin."
+        }
+        uri.toASCIIString().trimEnd('/')
+    }
+    .get()
+val standDir = providers.environmentVariable("NEROOPS_STAND_DIR").orNull
+
 android {
     namespace = "ru.neroops"
     testBuildType = providers.gradleProperty("testedVariant").orElse("debug").get()
@@ -29,8 +60,9 @@ android {
         applicationId = "ru.neroops"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 8
-        versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.5"
+        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 10
+        versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.7"
+        buildConfigField("String", "SERVER_ADDRESS", "\"$configuredServerAddress\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -47,6 +79,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (standDir != null) buildConfigField("String", "SERVER_ADDRESS", "\"https://127.0.0.1:18443\"")
         }
         release {
             signingConfig = signingConfigs.findByName("owner")
@@ -64,13 +97,21 @@ android {
         getByName("test").resources.directories.add("../../tests/fixtures/android")
         getByName("androidTest").assets.directories.add("schemas")
         getByName("androidTest").assets.directories.add("../../tests/fixtures/android")
-        providers.environmentVariable("NEROOPS_STAND_DIR").orNull?.let { stand ->
+        standDir?.let { stand ->
             getByName("debug").res.directories.add("$stand/res")
             getByName("androidTest").assets.directories.add("$stand/test-assets")
         }
     }
     packaging.resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/LICENSE.md", "META-INF/LICENSE-notice.md")
     lint { abortOnError = true }
+}
+
+tasks.matching { it.name == "generateReleaseBuildConfig" }.configureEach {
+    doFirst {
+        require(configuredServerAddress.isNotEmpty()) {
+            "Set server.address in android/neroops.local.properties before building a release."
+        }
+    }
 }
 
 ksp { arg("room.schemaLocation", file("schemas").absolutePath) }
