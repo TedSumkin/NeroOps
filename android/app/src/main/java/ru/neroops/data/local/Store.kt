@@ -24,7 +24,10 @@ class Store(val db: DiaryDb) {
         val old = dao.profile(profile.id)
         dao.pauseAll()
         val pet = if (old != null && dao.pending(profile.id, PET_TARGET)) old.petJson else profile.petJson
-        dao.saveProfile(profile.copy(petJson = pet, lastFull = old?.lastFull, revision = old?.revision))
+        val blocked = old?.blockedUntil?.takeIf { it > System.currentTimeMillis() } ?: 0L
+        dao.saveProfile(profile.copy(petJson = pet, lastFull = old?.lastFull, revision = old?.revision,
+            retryAt = blocked, blockedUntil = blocked,
+            message = if (blocked > 0) RATE_LIMITED else profile.message))
         if (old?.lastFull == null) {
             for (entry in bootstrap.recent_entries) {
                 if (!dao.pending(profile.id, entry.id)) dao.saveEntry(entry.checked(profile.petId).row(profile.id))
@@ -61,7 +64,10 @@ class Store(val db: DiaryDb) {
         require(!dao.pending(p, target)) { "Дождитесь отправки предыдущего изменения" }
     }
 
-    private suspend fun addFiles(p: String, entry: Entry, files: List<PendingFile>, dependency: String?) {
+    private suspend fun addFiles(
+        p: String, entry: Entry, files: List<PendingFile>, dependency: String?,
+        prepareFirst: (Operation) -> Operation = { it },
+    ) {
         require(files.size + entry.attachments.size <= 5) { "К записи можно приложить до пяти файлов" }
         var previous = dependency
         files.forEach { file ->
@@ -69,7 +75,7 @@ class Store(val db: DiaryDb) {
             dao.insertFile(file)
             val op = Operation(p, entry.id, Change.UPLOAD, "", fileId = file.id,
                 afterId = previous, baseVersion = if (previous == null) entry.version else 0)
-            dao.saveOp(op)
+            dao.saveOp(if (previous == null) prepareFirst(op) else op)
             previous = op.id
         }
     }
@@ -91,19 +97,27 @@ class Store(val db: DiaryDb) {
         entry.checked(writable(p).petId)
         requireFree(p, entry.id)
         val original = dao.row(p, entry.id)?.entry()
-        require(entry.version > 0 && original?.version == entry.version && original.type == entry.type) {
-            "Запись изменилась. Откройте её заново и сверьте свой вариант."
-        }
+        require(entry.version > 0 && (original == null || original.type == entry.type))
         require(kind in setOf(Change.EDIT, Change.DELETE, Change.DELETE_FILE, Change.UPLOAD))
+        // A complete refresh may have seen a newer version (or a deletion)
+        // while the editor or Android file picker was open. Never discard the
+        // user's draft or send it against a version the user hasn't reviewed.
+        val stale = original?.version != entry.version
+        fun prepare(op: Operation) = if (!stale) op else op.copy(
+            phase = Phase.CONFLICT, remote = original?.let { wire.encodeToString(it) },
+            message = if (original == null) "Запись удалена на другом устройстве."
+                else "Запись изменилась, пока была открыта. Сверьте оба варианта.",
+        )
+        if (stale || kind == Change.EDIT) dao.saveEntry(entry.row(p))
         if (kind == Change.UPLOAD) {
             require(files.isNotEmpty())
-            addFiles(p, entry, files, null)
+            addFiles(p, entry, files, null, ::prepare)
         } else {
             if (kind == Change.DELETE_FILE) require(entry.attachments.any { it.id == fileId })
-            if (kind == Change.EDIT) dao.saveEntry(entry.row(p)) else require(files.isEmpty())
+            if (kind != Change.EDIT) require(files.isEmpty())
             val op = Operation(p, entry.id, kind, wire.encodeToString(entry), fileId = fileId,
                 baseVersion = entry.version)
-            dao.saveOp(op)
+            dao.saveOp(prepare(op))
             addFiles(p, entry, files, op.id)
         }
     }
@@ -111,12 +125,14 @@ class Store(val db: DiaryDb) {
     suspend fun changePet(p: String, pet: Pet) = db.withTransaction {
         val current = writable(p)
         requireFree(p, PET_TARGET)
-        require(pet.id == current.petId && pet.version == current.pet().version && pet.version > 0) {
-            "Профиль изменился. Проверьте свежую версию."
-        }
+        require(pet.id == current.petId && pet.version > 0)
         val body = wire.encodeToString(pet)
         dao.saveProfile(current.copy(petJson = body))
-        dao.saveOp(Operation(p, PET_TARGET, Change.PET, body, baseVersion = pet.version))
+        val op = Operation(p, PET_TARGET, Change.PET, body, baseVersion = pet.version)
+        dao.saveOp(if (pet.version == current.pet().version) op else op.copy(
+            phase = Phase.CONFLICT, remote = current.petJson,
+            message = "Профиль изменился, пока была открыта форма. Сверьте поля.",
+        ))
     }
 
     suspend fun begin(profile: Profile, op: Operation): Operation = db.withTransaction {
@@ -156,6 +172,10 @@ class Store(val db: DiaryDb) {
     suspend fun resume(profile: Profile, target: String? = null) = db.withTransaction {
         val p = current(profile)
         if (p.secret == null) throw ApiProblem(Action.HALT, LOGIN_REQUIRED)
+        if (p.blockedUntil > System.currentTimeMillis()) {
+            dao.saveProfile(p.copy(halted = false, message = RATE_LIMITED, retryAt = p.blockedUntil))
+            return@withTransaction
+        }
         for (op in dao.operations(p.id)) {
             if ((target == null || target == op.target) && op.phase in setOf(Phase.MANUAL, Phase.RETRY)) {
                 dao.saveOp(op.copy(phase = Phase.PENDING, attempts = 0, retryAt = 0, message = null))

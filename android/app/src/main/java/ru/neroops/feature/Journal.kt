@@ -145,7 +145,11 @@ private fun LazyListScope.timeline(
     var query by rememberSaveable { mutableStateOf("") }
     var from by rememberSaveable { mutableStateOf<String?>(null) }
     var until by rememberSaveable { mutableStateOf<String?>(null) }
-    var showDates by rememberSaveable { mutableStateOf(false) }
+    fun setDates(enabled: Boolean) {
+        from = if (enabled) day.minusDays(6).toString() else null
+        until = if (enabled) day.toString() else null
+    }
+    val invalidRange = from != null && until != null && LocalDate.parse(from) > LocalDate.parse(until)
     val visible = remember(state.entries, day, p.zone, history, type, query, from, until) {
         state.entries.filter { entry ->
             val event = entry.local(p).toLocalDate()
@@ -162,7 +166,9 @@ private fun LazyListScope.timeline(
         if (history) {
             item {
                 ScreenTitle("История") {
-                    IconButton(onClick = { showDates = !showDates }) { Icon(Icons.Default.DateRange, "Фильтр по датам") }
+                    IconToggleButton(checked = from != null, onCheckedChange = ::setDates) {
+                        Icon(Icons.Default.DateRange, "Фильтр по датам")
+                    }
                 }
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
                     placeholder = { Text("Найти по тексту") }, singleLine = true, shape = MaterialTheme.shapes.large,
@@ -172,7 +178,7 @@ private fun LazyListScope.timeline(
                             Icon(Icons.Default.Close, "Очистить поиск")
                         }
                     })
-                if (showDates || from != null || until != null) {
+                if (from != null || until != null) {
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("С", Modifier.width(34.dp))
@@ -182,7 +188,8 @@ private fun LazyListScope.timeline(
                         Text("По", Modifier.width(34.dp))
                         TimeField("Конец", until?.let(LocalDate::parse) ?: day, { until = it.toString() })
                     }
-                    TextButton(onClick = { showDates = false; from = null; until = null }) { Text("Сбросить даты") }
+                    if (invalidRange) FailureText("Дата начала должна быть не позднее даты окончания.")
+                    TextButton(onClick = { setDates(false) }) { Text("Сбросить даты") }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(type == null, { type = null }, { Text("Все") })
@@ -209,6 +216,6 @@ private fun LazyListScope.timeline(
                 }
             }
         }
-        timeline(visible, p, ops, history, open)
+        if (!invalidRange) timeline(visible, p, ops, history, open)
     }
 }

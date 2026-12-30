@@ -35,6 +35,21 @@ class MigrationTest {
                 assertEquals("parent", it.getString(2))
             }
             query("SELECT * FROM reports").use { assertEquals(0, it.count) }
+            execSQL("""INSERT INTO profiles
+                (id,address,login,petId,petJson,catalog,zone,writable,session,active,halted,attempts,retryAt)
+                VALUES('owner','https://host','test','pet','{}','[]','UTC',1,'session',1,0,2,456)""")
+            execSQL("""INSERT INTO reports(profile,period,loadedAt,summary) VALUES('owner','day',123,'{}')""")
+            close()
+        }
+        helper.runMigrationsAndValidate(name, 3, true, DiaryDb.RATE_LIMIT).apply {
+            query("SELECT attempts,retryAt,blockedUntil FROM profiles WHERE id='owner'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(2, it.getInt(0))
+                assertEquals(456, it.getLong(1))
+                assertEquals(0, it.getLong(2))
+            }
+            query("SELECT * FROM operations").use { assertEquals(2, it.count) }
+            query("SELECT * FROM reports").use { assertEquals(1, it.count) }
             close()
         }
         InstrumentationRegistry.getInstrumentation().targetContext.deleteDatabase(name)

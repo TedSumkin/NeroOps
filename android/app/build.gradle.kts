@@ -26,7 +26,7 @@ android {
         applicationId = "ru.neroops"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 2
+        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 3
         versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -71,6 +71,14 @@ android {
 }
 
 ksp { arg("room.schemaLocation", file("schemas").absolutePath) }
+
+// A newly generated migration schema must already exist when Gradle
+// snapshots the instrumentation assets, even on its very first build.
+tasks.matching { it.name == "mergeDebugAndroidTestAssets" || it.name == "mergeReleaseAndroidTestAssets" }
+    .configureEach {
+        val variant = name.removePrefix("merge").removeSuffix("AndroidTestAssets")
+        dependsOn("ksp${variant}Kotlin")
+    }
 
 dependencies {
     val compose = platform("androidx.compose:compose-bom:2025.10.01")

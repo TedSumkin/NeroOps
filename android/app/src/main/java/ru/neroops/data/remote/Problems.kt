@@ -20,6 +20,7 @@ class ApiProblem(
 ) : Exception(message)
 
 const val UPDATE_REQUIRED = "Нужно обновить сервер. Дневник доступен только для чтения."
+const val RATE_LIMITED = "Сервер просит подождать. Отправка отложена."
 const val LOGIN_REQUIRED = "Войдите снова. Неотправленные записи остались на телефоне."
 const val BAD_DATA = "Сервер вернул неожиданные данные. Проверьте адрес и версию NeroOps."
 
@@ -58,7 +59,7 @@ fun Response<*>.checkStatus() {
         428 -> Action.CONFLICT to "Сервер требует версию. Обновите историю и сверьте изменения."
         400, 422 -> Action.CORRECT to validationMessage(body)
         413 -> Action.CORRECT to "Файл слишком большой. Выберите другой файл до 12 МиБ."
-        429 -> Action.RETRY to "Сервер просит подождать. Отправка отложена."
+        429 -> Action.RETRY to RATE_LIMITED
         in 300..399 -> Action.HALT to "Переадресация запрещена. Укажите точный HTTPS-адрес дневника."
         408, in 500..599 -> Action.RETRY to "Сервер временно недоступен. Данные остались на телефоне."
         else -> Action.HALT to "Сервер отклонил запрос (HTTP $code). Проверьте подключение."

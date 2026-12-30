@@ -19,7 +19,7 @@ class SyncEngine(private val store: Store, private val files: PrivateFiles) {
 
     suspend fun run(profile: Profile, api: DiaryApi) = lock.withLock {
         val initial = store.current(profile)
-        if (initial.halted || initial.retryAt > System.currentTimeMillis()) return@withLock
+        if (initial.halted || maxOf(initial.retryAt, initial.blockedUntil) > System.currentTimeMillis()) return@withLock
         try {
             val bootstrap = api.bootstrap().checkedBody().checked()
             val key = profileKey(profile.address, profile.login, bootstrap.pet.id)
@@ -38,11 +38,15 @@ class SyncEngine(private val store: Store, private val files: PrivateFiles) {
             val attempts = current.attempts + 1
             val now = System.currentTimeMillis()
             val delay = if (issue.action == Action.RETRY) retryDelay(attempts, issue.retryAfter, now) else null
+            val blockedUntil = if (issue.code == 429 || (issue.action == Action.RETRY && issue.retryAfter != null)) {
+                now + requireNotNull(retryDelay(minOf(attempts, 4), issue.retryAfter, now))
+            } else 0L
             current.copy(
                 secret = if (issue.code == 401) null else current.secret,
                 writable = current.writable && issue.message != UPDATE_REQUIRED,
                 halted = delay == null, message = issue.message, attempts = attempts,
                 retryAt = if (delay == null) 0 else now + delay,
+                blockedUntil = blockedUntil,
             )
         }
     }
@@ -86,7 +90,8 @@ class SyncEngine(private val store: Store, private val files: PrivateFiles) {
                     retryAt = if (state == Phase.RETRY) System.currentTimeMillis() + (delay ?: 0L) else 0,
                     uncertain = op.uncertain || issue.action == Action.RETRY || issue.action == Action.HALT,
                 ))
-                if (issue.action == Action.HALT || issue.code == 429 || error is IOException) {
+                if (issue.action == Action.HALT || issue.code == 429 ||
+                    (issue.action == Action.RETRY && issue.retryAfter != null) || error is IOException) {
                     stop(profile, issue)
                     return false
                 }

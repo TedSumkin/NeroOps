@@ -29,6 +29,7 @@ data class Profile(
     val message: String? = null,
     val attempts: Int = 0,
     val retryAt: Long = 0,
+    @ColumnInfo(defaultValue = "0") val blockedUntil: Long = 0,
 ) {
     fun pet(): Pet = wire.decodeFromString(petJson)
     companion object {
@@ -171,7 +172,7 @@ interface DiaryDao {
 @Database(
     entities = [Profile::class, EntryRow::class, Operation::class, PendingFile::class, Staged::class,
         CachedReport::class],
-    version = 2, exportSchema = true,
+    version = 3, exportSchema = true,
 )
 abstract class DiaryDb : RoomDatabase() {
     abstract fun dao(): DiaryDao
@@ -184,8 +185,14 @@ abstract class DiaryDb : RoomDatabase() {
             }
         }
 
+        val RATE_LIMIT = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE profiles ADD COLUMN blockedUntil INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun open(context: Context): DiaryDb =
             Room.databaseBuilder(context.applicationContext, DiaryDb::class.java, "neroops.db")
-                .addMigrations(REPORT_CACHE).build()
+                .addMigrations(REPORT_CACHE, RATE_LIMIT).build()
     }
 }

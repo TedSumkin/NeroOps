@@ -17,6 +17,31 @@ internal fun sampleJson(): String = checkNotNull(
 ).bufferedReader().use { it.readText() }
 
 class RemoteTest {
+    @Test fun acceptsRenewedCertificatesForSameHostButRejectsExpiredOrMismatchedOnes() = runBlocking {
+        val authority = HeldCertificate.Builder().certificateAuthority(0).build()
+        val trust = HandshakeCertificates.Builder().addTrustedCertificate(authority.certificate).build()
+        val client = OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
+        val now = System.currentTimeMillis()
+        suspend fun connect(host: String, expires: Long) {
+            val leaf = HeldCertificate.Builder().signedBy(authority).addSubjectAlternativeName(host)
+                .validityInterval(now - 120_000L, expires).build()
+            val server = HandshakeCertificates.Builder().heldCertificate(leaf).build()
+            MockWebServer().use {
+                it.useHttps(server.sslSocketFactory(), false)
+                it.enqueue(MockResponse().setBody("""{"status":"ok"}"""))
+                val api = service(it.url("/").toString(), "tester", "synthetic", client)
+                assertEquals("ok", api.health().checkedBody().status)
+            }
+        }
+        connect("localhost", now + 120_000L)
+        connect("localhost", now + 240_000L)
+        for ((host, expiry) in listOf("localhost" to now - 60_000L, "invalid.example" to now + 120_000L)) {
+            val error = runCatching { connect(host, expiry) }.exceptionOrNull()
+            assertTrue(error is javax.net.ssl.SSLException)
+            assertEquals(Action.HALT, failure(error!!).action)
+        }
+    }
+
     @Test fun requiresAnHttpsOriginWithoutPathUserInfoOrQuery() {
         assertEquals("https://example.org:8443", origin("  https://EXAMPLE.org:8443/ "))
         assertEquals("https://127.0.0.1", origin("https://127.0.0.1:443"))

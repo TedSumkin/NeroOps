@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -38,6 +39,7 @@ private enum class Tab(val title: String, val icon: ImageVector) {
     var original by rememberSaveable { mutableStateOf<String?>(null) }
     var petSnapshot by rememberSaveable { mutableStateOf<String?>(null) }
     var correction by rememberSaveable { mutableStateOf<String?>(null) }
+    val tabStates = rememberSaveableStateHolder()
     val op = state.operations.find { it.id == correction }
     val entry = state.entries.find { it.id == selected }
     val scope = rememberCoroutineScope()
@@ -112,7 +114,7 @@ private enum class Tab(val title: String, val icon: ImageVector) {
                             petSnapshot = request?.remote ?: p.petJson
                         }, open = { selected = it })
                     tab == Tab.REPORTS -> ReportsScreen(p, state, day, model)
-                    else -> key(tab) {
+                    else -> tabStates.SaveableStateProvider(tab.name) {
                         Journal(state, p, tab == Tab.HISTORY, day, ::start, { selected = it.id }, sync, login)
                     }
                 }

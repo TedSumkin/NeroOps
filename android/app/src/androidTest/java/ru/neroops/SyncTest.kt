@@ -151,6 +151,108 @@ class SyncTest {
         assertTrue(store.dao.entries(other.id).isEmpty())
     }
 
+    @Test fun refreshWhileEditingKeepsBothVariantsAndBlocksDependentFiles() = scenario { store, files, engine ->
+        val local = note("пока форма открыта").copy(version = 2)
+        val remote = local.copy(version = 3, note = "правка в браузере")
+        val file = files.copy(p, local.id, "draft.pdf", "application/pdf", "document".byteInputStream())
+        val server = Server()
+        server.entries[local.id] = remote
+        engine.history(profile, server)
+        store.change(p, local, Change.EDIT, listOf(file))
+        engine.run(profile, server)
+        val ops = store.dao.operations(p)
+        assertEquals(2, ops.size)
+        assertEquals(Phase.CONFLICT, ops.first().phase)
+        assertEquals(0, ops.first().attempts)
+        assertEquals(ops.first().id, ops.last().afterId)
+        assertEquals(remote, wire.decodeFromString<Entry>(ops.first().remote!!))
+        assertEquals(local, store.dao.row(p, local.id)?.entry())
+        assertEquals(file, store.dao.file(p, file.id))
+        assertEquals(listOf(file), store.resolve(profile, ops.first(), remote))
+        assertEquals(remote, store.dao.row(p, local.id)?.entry())
+        assertEquals(0, store.dao.pendingCount(p))
+    }
+
+    @Test fun deletionDuringEditNeedsExplicitNewUuid() = scenario { store, _, engine ->
+        val local = note().copy(version = 4)
+        val server = Server()
+        store.dao.saveEntry(local.row(p))
+        engine.history(profile, server)
+        store.change(p, local, Change.EDIT)
+        engine.run(profile, server)
+        val op = store.dao.operations(p).single()
+        assertEquals(Phase.CONFLICT, op.phase)
+        assertNull(op.remote)
+        assertEquals(0, server.creates)
+        val copy = local.copy(id = freshId(), version = 0)
+        store.resolve(profile, op, null, copy)
+        engine.run(profile, server)
+        assertEquals(listOf(copy.id), server.entries.keys.toList())
+    }
+
+    @Test fun profileRefreshWhileEditingRetainsTheNewerServerFields() = scenario { store, _, _ ->
+        val local = profile.pet().copy(name = "С телефона")
+        val remote = local.copy(name = "На сервере", version = 2)
+        store.setCapabilities(profile, diary().copy(pet = remote))
+        store.changePet(p, local)
+        val op = store.dao.operations(p).single()
+        assertEquals(Phase.CONFLICT, op.phase)
+        assertEquals(remote, wire.decodeFromString<Pet>(op.remote!!))
+        assertEquals(local, store.current(profile).pet())
+        store.resolvePet(profile, op, remote, local.copy(version = remote.version))
+        val merged = store.dao.operations(p).single()
+        assertEquals(Phase.PENDING, merged.phase)
+        assertEquals(remote.version, merged.baseVersion)
+    }
+
+    @Test fun retryAfterBlocksManualRefreshAndNewWorkAcrossLogin() = scenario { store, _, engine ->
+        var calls = 0
+        val server = object : Server() {
+            override suspend fun bootstrap(): Response<Bootstrap> {
+                calls++
+                if (calls == 1) throw ApiProblem(Action.RETRY, "rate limit", 429, "120")
+                return super.bootstrap()
+            }
+        }
+        val before = System.currentTimeMillis()
+        engine.run(profile, server)
+        store.resume(profile)
+        store.create(p, note())
+        engine.run(profile, server)
+        val second = profile.copy(session = freshId())
+        store.activate(second, diary())
+        engine.run(second, server)
+        assertEquals(1, calls)
+        assertTrue(store.current(second).retryAt >= before + 120_000)
+        assertEquals(1, store.dao.pendingCount(p))
+    }
+
+    @Test fun incompleteHistoryAndDuplicateIdsCannotReplacePreviousSnapshot() = scenario { store, _, engine ->
+        val preserved = note("вчера").copy(version = 1)
+        store.dao.saveEntry(preserved.row(p))
+        val duplicate = note("новая").copy(version = 1)
+        var attempts = 0
+        val server = object : Server() {
+            override suspend fun page(limit: Int, offset: Int): Response<Page> {
+                attempts++
+                return Response.success(Page(listOf(duplicate, duplicate), 2, limit, offset, 3L))
+            }
+        }
+        assertTrue(runCatching { engine.history(profile, server) }.isFailure)
+        assertEquals(2, attempts)
+        assertEquals(listOf(preserved), store.dao.entries(p).map { it.entry() })
+        assertTrue(store.dao.stagedIds(p).isEmpty())
+    }
+
+    @Test fun sixthFileRollsBackTheEntryAndWholeQueue() = scenario { store, files, _ ->
+        val local = note()
+        val six = List(6) { files.copy(p, local.id, "same.png", "image/png", "photo".byteInputStream()) }
+        assertTrue(runCatching { store.create(p, local, six) }.isFailure)
+        assertNull(store.dao.row(p, local.id))
+        assertTrue(store.dao.operations(p).isEmpty())
+        assertTrue(store.dao.files().isEmpty())
+    }
+
     @Test fun thirdOfFiveFilesLosesReplyAndIsConfirmedByHashWithoutReupload() =
         scenario { store, files, engine ->
             val entry = note()
