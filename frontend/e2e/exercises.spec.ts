@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { videoHost } from "../src/exerciseLinks";
 import { expect, test, type Page } from "@playwright/test";
 
 const pet = {
@@ -33,6 +35,11 @@ async function setup(page: Page, initial: typeof sample[] = [], conflict = false
       pet, server_time: new Date().toISOString(), entry_types: [], recent_entries: entries,
       capabilities: { safe_retries: true, require_if_match: true },
     } });
+    if (req.method() === "PATCH" && path.includes("/entries/")) {
+      const entry = { ...entries[0], ...req.postDataJSON(), version: 2 };
+      entries[0] = entry;
+      return route.fulfill({ json: entry });
+    }
     if (path.endsWith("/entries")) {
       if (req.method() === "POST") {
         const entry = { ...req.postDataJSON(), version: 1, attachments: [] };
@@ -46,7 +53,7 @@ async function setup(page: Page, initial: typeof sample[] = [], conflict = false
   await page.goto("/");
   await page.getByRole("button", { name: /Ещё/ }).click();
   await page.getByRole("button", { name: "Упражнения", exact: true }).click({ timeout: 4000 });
-  return { entries, writes };
+  return { entries, writes, removeElsewhere: () => { items = []; } };
 }
 
 test("manages exercises, opens safe links and snapshots a comma in one command", async ({ page }) => {
@@ -90,6 +97,15 @@ test("manages exercises, opens safe links and snapshots a comma in one command",
   expect(writes).toEqual(["POST /api/v1/exercises", 'PUT /api/v1/exercises/' + sample.id + ' "1"', 'DELETE /api/v1/exercises/' + sample.id + ' "2"']);
   await page.getByRole("button", { name: /История/ }).click();
   await expect(page.getByText(/Лежать, Рядом, шаг/)).toBeVisible();
+  await page.getByRole("button", { name: "Изменить", exact: true }).click();
+  const input = dialog.getByLabel(/Команды через запятую/);
+  await input.fill((await input.inputValue()) + ", Сидеть");
+  await dialog.getByRole("button", { name: "Сохранить изменения" }).click();
+  await expect.poll(() => entries[0]?.payload.commands).toEqual(["Лежать", sample.name, "Сидеть"]);
+  await page.getByRole("button", { name: "Изменить", exact: true }).click();
+  await dialog.getByRole("button", { name: "Убрать команду " + sample.name }).click();
+  await dialog.getByRole("button", { name: "Сохранить изменения" }).click();
+  await expect.poll(() => entries[0]?.payload.commands).toEqual(["Лежать", "Сидеть"]);
 });
 
 test("keeps a conflicting draft and reads the exercise list offline", async ({ page, context }) => {
@@ -106,4 +122,33 @@ test("keeps a conflicting draft and reads the exercise list offline", async ({ p
   await form.getByRole("button", { name: "Упражнения" }).click();
   await expect(form.getByText(/сохранённая копия/i)).toBeVisible();
   await form.getByLabel(sample.name).check();
+});
+
+test("shares video address rules with the API and Android", () => {
+  const cases = JSON.parse(readFileSync("../tests/fixtures/android/exercise_urls.json", "utf8"));
+  for (const [url, valid] of Object.entries(cases)) {
+    expect.soft(Boolean(videoHost(url)), url).toBe(valid);
+  }
+});
+
+test("can remove the selection after a different tab deletes the exercise", async ({ page }) => {
+  const { entries, removeElsewhere } = await setup(page, [sample]);
+  await page.getByRole("button", { name: /Сегодня/ }).click();
+  await page.getByRole("button", { name: /Учились/ }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel(/Длительность/).fill("10");
+  const picker = form.getByRole("button", { name: "Упражнения", exact: true });
+  await picker.click();
+  await form.getByLabel(sample.name).check();
+  await picker.click();
+  const remove = form.getByRole("button", { name: "Убрать команду " + sample.name });
+  await expect.soft(remove).toBeVisible();
+  removeElsewhere();
+  await picker.click();
+  await expect(form.getByText("Упражнений пока нет")).toBeVisible();
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await form.getByRole("button", { name: "Записать" }).click();
+  await expect.poll(() => entries.length).toBe(1);
+  expect(entries[0].payload.commands ?? []).toEqual([]);
 });

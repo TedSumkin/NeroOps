@@ -3,6 +3,7 @@
 import io
 import json
 import zipfile
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -119,3 +120,13 @@ def test_invalid_input_is_rejected_before_storage(diary, change):
     client, body = diary
     assert client.post(URL, json={**body, **change}).status_code == 422
     assert client.get(URL).json() == []
+
+
+@pytest.mark.parametrize(
+    "url,valid",
+    json.loads((Path(__file__).parent / "fixtures/android/exercise_urls.json").read_text()).items(),
+)
+def test_video_addresses_shared_with_clients(diary, url, valid):
+    client, body = diary
+    result = client.post(URL, json={**body, "videos": [url]})
+    assert result.status_code == (201 if valid else 422)

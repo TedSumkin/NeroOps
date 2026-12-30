@@ -17,6 +17,15 @@ class ExercisesTest {
     private val links = listOf("https://video.example/watch?v=2", "https://example.org/рядом#шаг-2")
 
     @Test
+    fun sharesVideoAddressRulesWithTheWebAndApi() {
+        val json = checkNotNull(javaClass.getResourceAsStream("/exercise_urls.json"))
+            .bufferedReader().use { it.readText() }
+        val examples = wire.decodeFromString<Map<String, Boolean>>(json)
+        val actual = examples.keys.associateWith { videoHost(it) != null }
+        assertEquals(examples, actual)
+    }
+
+    @Test
     fun validatesNamesVideoLinksAndCurrentDiary() {
         val item = Exercise(id, pet, "Рядом, шаг", links, 1)
         assertEquals(item, item.checkedFor(pet))
