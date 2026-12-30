@@ -1,7 +1,7 @@
 """This file contains tests for health-analytics related classes and methods"""
 
 from copy import deepcopy
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -348,6 +348,25 @@ def test_count_symptom_free_days_requires_tz_in_entries(dates_essentials):
         count_symptom_free_days(entry_list, from_date, to_date, tz)
 
     assert "Timezone not specified in symptom datetime" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "calculate", [count_symptom_free_days, symptom_frequency, build_health_period_metrics]
+)
+def test_period_calculations_reject_tzinfo_without_utc_offset(calculate, dates_essentials):
+    class UnknownOffset(tzinfo):
+        def utcoffset(self, dt):
+            return None
+
+    start, end, tz = dates_essentials
+    entry = make_entry(
+        EntryType.symptom,
+        date_to_datetime(start, UnknownOffset()),
+        {"category": "gas", "count": 1, "severity": 2},
+    )
+
+    with pytest.raises(ValueError):
+        calculate([entry], start, end, tz)
 
 
 def test_count_symptom_free_days_tz_shift_aware(dates_essentials):
