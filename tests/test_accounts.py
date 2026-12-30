@@ -14,7 +14,6 @@ from zipfile import ZipFile
 import pytest
 from aiosmtpd.controller import Controller
 from fastapi.testclient import TestClient
-
 from neroops.config import Settings
 from neroops.main import app
 
