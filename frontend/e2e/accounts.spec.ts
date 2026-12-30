@@ -88,3 +88,36 @@ test("never displays or sends another account's offline queue after switching", 
   await expect(page.locator("body")).not.toContainText(/Неро|Рэй|Только для Рэя/);
   expect(creates).toBe(before);
 });
+
+for (const signal of ["focus", "online", "timer"]) {
+  test(`closes a revoked or replaced online account on ${signal}`, async ({ page }) => {
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const next = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let current = id;
+    let checks = 0;
+    await page.route("**/api/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/status")) {
+        checks++;
+        return route.fulfill({ json: {
+          enabled: true, id: current || undefined, expires: 2147483647,
+        } });
+      }
+      if (path.endsWith("/bootstrap")) return route.fulfill({ json: {
+        pet: { id: current, name: current === id ? "Рэй" : "Мира", species: "dog" },
+        recent_entries: [], entry_types: [], capabilities: { safe_retries: true },
+      } });
+      return route.fulfill({ json: { status: "ok", items: [], total: 0 } });
+    });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Рэй", exact: true })).toBeVisible();
+    const initial = checks;
+    current = signal === "focus" ? next : "";
+    if (signal !== "timer") await page.evaluate((event) => window.dispatchEvent(new Event(event)), signal);
+    const expected = signal === "focus" ? "Мира" : "Вход в дневник";
+    await expect(page.getByRole("heading", { name: expected, exact: true }))
+      .toBeVisible({ timeout: signal === "timer" ? 9000 : 4000 });
+    expect(checks).toBeGreaterThan(initial);
+    await expect(page.locator("body")).not.toContainText(/Рэй/);
+  });
+}
