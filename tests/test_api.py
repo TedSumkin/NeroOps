@@ -131,6 +131,7 @@ def test_health_report_compares_adjacent_periods_and_limits_food_associations(mo
         )
         assert response.status_code == 200, response.text
         report = response.json()
+        assert report["recorded_days"] == {"current": 2, "previous": 1}
         comparison = report["comparison"]
         assert comparison["previous"]["from_date"] == "2026-01-15"
         assert comparison["previous"]["to_date"] == "2026-01-16"
@@ -157,6 +158,7 @@ def test_health_report_handles_empty_single_day_and_rejects_inverted_range() -> 
         )
         assert response.status_code == 200
         report = response.json()
+        assert report["recorded_days"] == {"current": 0, "previous": 0}
         assert report["comparison"]["current"]["symptom_free_days"] == 1
         assert report["comparison"]["previous"]["to_date"] == "2026-02-28"
         assert report["comparison"]["symptom_episodes_per_7_days"]["relative"] is None

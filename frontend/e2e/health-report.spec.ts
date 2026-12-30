@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { HealthReport, Summary } from "../src/types";
 
 test("loads health analytics and keeps basic reports available after a failure or offline", async ({ page, context }) => {
+  let recorded = { current: 1, previous: 1 };
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
     const from = url.searchParams.get("from") ?? "";
@@ -44,7 +45,7 @@ test("loads health analytics and keeps basic reports available after a failure o
           association_rate: 1 / 3, symptom_counts: { reflux: 2 }, median_latency_hours: 2,
         }],
       };
-      return route.fulfill({ json: report });
+      return route.fulfill({ json: { ...report, recorded_days: recorded } });
     }
     return route.fulfill({ json: { status: "ok" } });
   });
@@ -64,6 +65,19 @@ test("loads health analytics and keeps basic reports available after a failure o
   await expect(page.getByText("Бодрость на прогулке", { exact: true })).toBeVisible();
   await expect(page.getByText("+1 к прошлому периоду", { exact: true })).toBeVisible();
   await expect(page.getByText("сухой корм", { exact: true })).toBeVisible();
+
+  await expect(page.getByText(/Дней с записями за этот период — 1 из 2/)).toBeVisible();
+  await expect(page.getByText(/По пропускам нельзя судить о самочувствии/)).toBeVisible();
+  recorded = { current: 1, previous: 0 };
+  await page.getByLabel("По", { exact: true }).fill("2026-01-06");
+  await expect(page.getByText(/За прошлый период записей нет/)).toBeVisible();
+  await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
+  await expect(page.getByText("Дни без записанных симптомов")).toBeVisible();
+  recorded = { current: 0, previous: 1 };
+  await page.getByLabel("По", { exact: true }).fill("2026-01-07");
+  await expect(page.getByText(/За выбранный период записей нет/)).toBeVisible();
+  await expect(page.getByText("Дни без записанных симптомов")).toHaveCount(0);
+  await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
 
   await page.route("**/api/v1/reports/health?*", (route) => route.fulfill({ status: 503 }));
   await page.getByLabel("По", { exact: true }).fill("2026-01-05");

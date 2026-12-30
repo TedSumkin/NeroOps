@@ -18,7 +18,10 @@ class ReportsTest {
         assertEquals(9, summary.total_entries)
         assertEquals(1, summary.counts_by_type["symptom"])
         assertEquals(mapOf("ears" to 3), summary.symptom_counts)
-        assertEquals(4.0, summary.average_scores["energy"]!!, 0.001)
+        assertEquals(3.0, summary.average_scores["energy"]!!, 0.001)
+        assertEquals(5.0, summary.average_scores["walk_energy"]!!, 0.001)
+        assertEquals(3.0, summary.average_scores["walk_quality"]!!, 0.001)
+        assertNull(summary.average_scores["quality"])
         assertNull(summary.average_scores["severity"])
         assertEquals(28.4, summary.weight_series.single().weight_kg, 0.001)
         assertEquals(listOf(DailyCount("2040-01-10", 9)), summary.daily_counts)
@@ -27,6 +30,18 @@ class ReportsTest {
             localSummary(diary.recent_entries, day, day, ZoneId.of("America/Chicago")).total_entries,
         )
         assertEquals(0, localSummary(emptyList(), day, day, moscow).total_entries)
+    }
+
+    @Test
+    fun emptyPeriodsDoNotImplyConfirmedSymptomFreeDaysOrAChange() {
+        val empty = localSummary(emptyList(), day, day, moscow)
+        assertNull(displayFreeDays(empty, 1, null, local = true))
+        val partial = localSummary(diary.recent_entries, day, day, moscow)
+        assertNull(displayFreeDays(partial, 1, null, local = false))
+        assertEquals(1L, displayFreeDays(partial, 1, null, local = true))
+        assertFalse(RecordedDays(0, 1).canCompare)
+        assertFalse(RecordedDays(1, 0).canCompare)
+        assertTrue(RecordedDays(1, 1).canCompare)
     }
 
     @Test
