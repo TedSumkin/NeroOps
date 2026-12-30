@@ -49,8 +49,8 @@ export function WalkTimer({ petId, onSaved }: { petId: string; onSaved: () => vo
     setError("");
     try {
       await changeWalk(petId, action);
-      channel.current?.postMessage("changed");
       if (action.type === "save") onSaved();
+      else channel.current?.postMessage("changed");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось сохранить прогулку.");
     } finally {
