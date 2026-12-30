@@ -22,8 +22,6 @@ export interface EntryField {
 export interface EntryDefinition {
   label: string;
   shortLabel: string;
-  icon: string;
-  color: string;
   fields: EntryField[];
 }
 
@@ -40,8 +38,6 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
   feeding: {
     label: "Кормление",
     shortLabel: "Еда",
-    icon: "◒",
-    color: "#d6823d",
     fields: [
       { name: "food", label: "Что ел", kind: "text", required: true, placeholder: "Сухой корм" },
       { name: "amount", label: "Количество", kind: "number", min: Number.MIN_VALUE, step: "any" },
@@ -64,8 +60,6 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
   walk: {
     label: "Прогулка",
     shortLabel: "Гуляли",
-    icon: "↗",
-    color: "#4f8a6c",
     fields: [
       {
         name: "duration_minutes",
@@ -83,8 +77,6 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
   symptom: {
     label: "Симптом",
     shortLabel: "Симптом",
-    icon: "!",
-    color: "#bb574e",
     fields: [
       {
         name: "category",
@@ -114,8 +106,6 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
   wellbeing: {
     label: "Самочувствие",
     shortLabel: "Состояние",
-    icon: "●",
-    color: "#477a80",
     fields: [
       score("appetite", "Аппетит", true),
       score("energy", "Энергия", true),
@@ -127,8 +117,6 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
   training: {
     label: "Тренировка",
     shortLabel: "Учились",
-    icon: "◆",
-    color: "#725b91",
     fields: [
       {
         name: "duration_minutes",
@@ -151,8 +139,6 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
   medication: {
     label: "Лекарство",
     shortLabel: "Лекарство",
-    icon: "+",
-    color: "#3d77a0",
     fields: [
       { name: "name", label: "Название", kind: "text", required: true },
       { name: "dose", label: "Доза", kind: "number", required: true, min: Number.MIN_VALUE, step: "any" },
@@ -175,8 +161,6 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
   weight: {
     label: "Вес",
     shortLabel: "Вес",
-    icon: "≈",
-    color: "#72796b",
     fields: [
       {
         name: "weight_kg",
@@ -192,8 +176,6 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
   vet_visit: {
     label: "Визит к ветеринару",
     shortLabel: "Ветеринар",
-    icon: "✚",
-    color: "#386b70",
     fields: [
       { name: "reason", label: "Причина", kind: "text", required: true },
       { name: "diagnosis", label: "Диагноз", kind: "text" },
@@ -204,8 +186,6 @@ export const entryDefinitions: Record<EntryType, EntryDefinition> = {
   note: {
     label: "Заметка",
     shortLabel: "Заметка",
-    icon: "—",
-    color: "#88765f",
     fields: [{ name: "title", label: "Заголовок", kind: "text" }],
   },
 };

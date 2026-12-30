@@ -1,6 +1,6 @@
 import { AccountSettings } from "./Accounts";
 import { protectedUrl, currentAccount, stillSignedIn } from "./session";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   checkHealth,
   deleteEntry as deleteServerEntry,
@@ -22,6 +22,7 @@ import {
   setMeta,
 } from "./db";
 import { entryDefinitions, entryOrder, type EntryField } from "./entryConfig";
+import { EntryIcon, Icon } from "./Icon";
 import { WalkTimer } from "./WalkTimer";
 import { QueueReview } from "./QueueReview";
 import type { Entry, EntryType, HealthReport, Pet, QueuedFile, Summary, SyncStatus } from "./types";
@@ -162,6 +163,7 @@ function Header({
 }) {
   return (
     <header className="app-header">
+      <img src="/icon-192.png" width="48" height="48" alt="" />
       <div>
         <p className="eyebrow">NEROOPS</p>
         <h1>{pet?.name.trim() || "Питомец"}</h1>
@@ -179,7 +181,9 @@ function QuickActions({ onSelect }: { onSelect: (type: EntryType) => void }) {
     <section>
       <div className="section-heading">
         <h2>Записать</h2>
-        <span>одно касание</span>
+        <button className="all-actions" onClick={() => onSelect("note")} type="button">
+          Все типы записей <Icon name="arrow" />
+        </button>
       </div>
       <div className="quick-grid">
         {entryOrder.slice(0, 6).map((type) => {
@@ -189,19 +193,14 @@ function QuickActions({ onSelect }: { onSelect: (type: EntryType) => void }) {
               className="quick-action"
               key={type}
               onClick={() => onSelect(type)}
-              style={{ "--accent": definition.color } as React.CSSProperties}
               type="button"
             >
-              <span className="quick-icon">{definition.icon}</span>
+              <EntryIcon type={type} />
               <span>{definition.shortLabel}</span>
             </button>
           );
         })}
       </div>
-      <button className="all-actions" onClick={() => onSelect("note")} type="button">
-        Все типы записей
-        <span>→</span>
-      </button>
     </section>
   );
 }
@@ -220,9 +219,7 @@ function EntryCard({
   const definition = entryDefinitions[entry.type];
   return (
     <article className="entry-card">
-      <div className="entry-mark" style={{ background: definition.color }}>
-        {definition.icon}
-      </div>
+      <EntryIcon type={entry.type} />
       <div className="entry-body">
         <div className="entry-title-row">
           <strong>{definition.label}</strong>
@@ -294,6 +291,7 @@ function EntryFieldControl({
             <button
               className={value === String(scoreValue) ? "selected" : ""}
               key={scoreValue}
+              aria-pressed={value === String(scoreValue)}
               onClick={() => onChange(String(scoreValue))}
               type="button"
             >
@@ -364,8 +362,30 @@ function EntryForm({
   const [error, setError] = useState("");
   const definition = entryDefinitions[type];
 
+  const dialog = useRef<HTMLDialogElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  const save = useRef<HTMLButtonElement>(null);
+  const wrapFocus = (event: React.KeyboardEvent) => {
+    if (event.key !== "Tab" || saving) return;
+    if (event.target === (event.shiftKey ? close.current : save.current)) {
+      event.preventDefault();
+      (event.shiftKey ? save : close).current?.focus();
+    }
+  };
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  useLayoutEffect(() => {
+    dialog.current?.querySelector(".type-scroller .active")?.scrollIntoView({
+      block: "nearest", inline: "center",
+    });
+  }, [type]);
+
   const changeType = (nextType: EntryType) => {
-    if (editing) return;
+    if (editing || type === nextType) return;
+    setError("");
     setType(nextType);
     setValues({});
   };
@@ -441,16 +461,16 @@ function EntryForm({
   };
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="entry-sheet" role="dialog" aria-modal="true">
+    <dialog className="entry-sheet" ref={dialog} aria-labelledby="entry-title" onKeyDown={wrapFocus}
+      onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
         <div className="sheet-handle" />
         <div className="sheet-header">
           <div>
             <p className="eyebrow">{editing ? "РЕДАКТИРОВАНИЕ" : "НОВАЯ ЗАПИСЬ"}</p>
-            <h2>{definition.label}</h2>
+            <h2 id="entry-title">{definition.label}</h2>
           </div>
-          <button className="close-button" onClick={onClose} type="button" aria-label="Закрыть">
-            ×
+          <button ref={close} className="close-button" disabled={saving} onClick={onClose} type="button" aria-label="Закрыть">
+            <Icon name="close" />
           </button>
         </div>
         {!editing && (
@@ -459,6 +479,7 @@ function EntryForm({
               <button
                 className={type === entryType ? "active" : ""}
                 key={entryType}
+                aria-pressed={type === entryType}
                 onClick={() => changeType(entryType)}
                 type="button"
               >
@@ -508,13 +529,12 @@ function EntryForm({
               <small>{files.length ? `Выбрано: ${files.length}` : "до 5 файлов"}</small>
             </label>
           )}
-          {error && <p className="form-error">{error}</p>}
-          <button className="primary-button" disabled={saving} type="submit">
+          {error && <p role="alert" className="form-error">{error}</p>}
+          <button ref={save} className="primary-button" disabled={saving} type="submit">
             {saving ? "Сохраняю…" : editing ? "Сохранить изменения" : "Записать"}
           </button>
         </form>
-      </section>
-    </div>
+    </dialog>
   );
 }
 
@@ -543,42 +563,18 @@ function TodayView({
 
   return (
     <main>
-      <section className="hero-card">
-        <div>
-          <p className="eyebrow">СЕГОДНЯ</p>
-          <h2>{todayEntries.length ? "День записывается" : `Как ${name && name !== "Питомец" ? name : "питомец"} сегодня?`}</h2>
-          <p>
-            {todayEntries.length
-              ? `${todayEntries.length} событий уже сохранено`
-              : "Добавь первое наблюдение, даже самое короткое."}
-          </p>
-        </div>
-        <div className="hero-orbit" aria-hidden="true">{Array.from(name)[0]?.toUpperCase() ?? "•"}</div>
+      <section className="day-summary">
+        <p className="eyebrow">Сегодня · {new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).format(new Date())}</p>
+        <h2>{todayEntries.length ? "Сводка дня" : `Как ${name && name !== "Питомец" ? name : "питомец"} сегодня?`}</h2>
+        <dl>
+          <div><dt>Прогулки</dt><dd>{walkMinutes} мин</dd></div>
+          <div><dt>Симптомы</dt><dd>{symptomsToday}</dd></div>
+          <div><dt>Последний вес</dt><dd>{latestWeight ? `${latestWeight.payload.weight_kg} кг` : "—"}</dd></div>
+        </dl>
       </section>
 
       <WalkTimer key={petId} petId={petId} onSaved={onWalkSaved} />
       <QuickActions onSelect={onAdd} />
-
-      <section>
-        <div className="section-heading">
-          <h2>Сводка дня</h2>
-          <span>{new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).format(new Date())}</span>
-        </div>
-        <div className="metric-grid">
-          <div className="metric-card">
-            <strong>{walkMinutes}</strong>
-            <span>минут прогулок</span>
-          </div>
-          <div className="metric-card">
-            <strong>{symptomsToday}</strong>
-            <span>симптомов</span>
-          </div>
-          <div className="metric-card wide">
-            <strong>{latestWeight ? `${latestWeight.payload.weight_kg} кг` : "—"}</strong>
-            <span>последний вес</span>
-          </div>
-        </div>
-      </section>
 
       <section>
         <div className="section-heading">
@@ -599,7 +595,7 @@ function TodayView({
 function EmptyState({ text }: { text: string }) {
   return (
     <div className="empty-state">
-      <span>○</span>
+      <Icon name="note" />
       <p>{text}</p>
     </div>
   );
@@ -631,13 +627,14 @@ function HistoryView({
         <h2>История</h2>
       </div>
       <div className="type-scroller history-filter">
-        <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>
+        <button aria-pressed={filter === "all"} className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>
           Все
         </button>
         {entryOrder.map((type) => (
           <button
             className={filter === type ? "active" : ""}
             key={type}
+            aria-pressed={filter === type}
             onClick={() => setFilter(type)}
           >
             {entryDefinitions[type].shortLabel}
@@ -1013,26 +1010,31 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
   );
 }
 
-function Navigation({ active, onChange }: { active: Tab; onChange: (tab: Tab) => void }) {
-  const items: Array<{ tab: Tab; label: string; icon: string }> = [
-    { tab: "today", label: "Сегодня", icon: "⌂" },
-    { tab: "history", label: "История", icon: "≡" },
-    { tab: "reports", label: "Отчёты", icon: "⌁" },
-    { tab: "settings", label: "Ещё", icon: "•••" },
-  ];
+function Navigation({ active, onChange, onAdd }: {
+  active: Tab; onChange: (tab: Tab) => void; onAdd: () => void;
+}) {
+  const tabButton = (tab: Tab, label: string) => (
+    <button aria-current={active === tab ? "page" : undefined}
+      className={active === tab ? "active" : ""}
+      onClick={() => {
+        onChange(tab);
+        window.scrollTo(0, 0);
+      }}
+      type="button"
+    >
+      <span><Icon name={tab} /></span>
+      {label}
+    </button>
+  );
   return (
-    <nav className="bottom-nav">
-      {items.map((item) => (
-        <button
-          className={active === item.tab ? "active" : ""}
-          key={item.tab}
-          onClick={() => onChange(item.tab)}
-          type="button"
-        >
-          <span>{item.icon}</span>
-          {item.label}
-        </button>
-      ))}
+    <nav aria-label="Дневник" className="bottom-nav">
+      {tabButton("today", "Сегодня")}
+      {tabButton("history", "История")}
+      <button className="nav-add" onClick={onAdd} type="button" aria-label="Добавить">
+        <Icon name="add" />
+      </button>
+      {tabButton("reports", "Отчёты")}
+      {tabButton("settings", "Ещё")}
     </nav>
   );
 }
@@ -1210,10 +1212,7 @@ export default function App() {
       )}
       {tab === "reports" && <ReportView entries={entries} online={online} />}
       {tab === "settings" && <SettingsView pet={pet} onPetUpdated={setPet} />}
-      <button className="floating-add" onClick={() => setFormType("note")} type="button" aria-label="Добавить">
-        +
-      </button>
-      <Navigation active={tab} onChange={setTab} />
+      <Navigation active={tab} onChange={setTab} onAdd={() => setFormType("note")} />
       {review && <QueueReview entry={review} close={closeForm} saved={saved} />}
       {formType && (
         <EntryForm
