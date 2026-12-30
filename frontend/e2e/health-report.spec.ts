@@ -173,7 +173,7 @@ for (const scenario of ["delayed", "failed", "deleted", "created", "queued"] as 
     if (scenario === "queued") {
       await page.getByRole("button", { name: "Добавить" }).click();
       await page.getByLabel("Заголовок").fill("Локальная запись");
-      await page.getByLabel("Заметка").fill("Ожидает отправки");
+      await page.getByRole("textbox", { name: "Заметка", exact: true }).fill("Ожидает отправки");
       await page.getByRole("button", { name: "Записать" }).click();
       await expect(page.getByText("Не отправлено")).toBeVisible();
     }

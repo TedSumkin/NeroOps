@@ -202,3 +202,41 @@ test("accepts the existing version after 409 without creating a second entry", a
   await expect(page.getByText("Вариант из браузера")).toHaveCount(0);
   expect(attempts).toBe(1);
 });
+
+test("a delayed edit freezes fields and releases the draft without closing a later edit", async ({ page }) => {
+  await page.clock.install();
+  let reply!: () => void;
+  const delayed = new Promise<void>(resolve => { reply = resolve; });
+  let delivered = false;
+  await page.route("**/api/v1/**", async route => {
+    const req = route.request();
+    if (req.method() !== "PATCH") return reads(route, [event]);
+    await delayed;
+    await route.fulfill({ json: { ...event, ...req.postDataJSON(), version: 4 } });
+    delivered = true;
+  });
+  await history(page);
+  await page.getByRole("button", { name: "Изменить" }).click();
+  const form = page.getByRole("dialog");
+  const note = form.getByRole("textbox", { name: "Заметка", exact: true });
+  const close = form.getByRole("button", { name: "Закрыть" });
+  await note.fill("Черновик до отправки");
+  const sent = page.waitForRequest(req => req.method() === "PATCH");
+  await form.getByRole("button", { name: "Сохранить изменения" }).click();
+  await sent;
+  try {
+    await expect(note).toBeDisabled({ timeout: 1000 });
+    await expect(form.getByLabel("Что ел")).toBeDisabled();
+    await page.clock.fastForward(21_000);
+    await expect(form.getByRole("alert")).toContainText("Сервер мог сохранить изменения");
+    await expect(note).toHaveValue("Черновик до отправки");
+    await expect(close).toBeEnabled();
+    await note.fill("Продолжаю редактировать");
+  } finally {
+    reply();
+  }
+  await expect.poll(() => delivered).toBeTruthy();
+  await expect(note).toHaveValue("Продолжаю редактировать");
+  await close.click();
+  await expect(form).toHaveCount(0);
+});

@@ -70,7 +70,7 @@ test("keeps a failed entry across reload and synchronizes it once", async ({ pag
   rejectCreates = true;
   await page.getByRole("button", { name: "Добавить" }).click();
   await page.getByLabel("Заголовок").fill("Офлайн-наблюдение");
-  await page.getByLabel("Заметка").fill("Сохранить даже без сервера");
+  await page.getByRole("textbox", { name: "Заметка", exact: true }).fill("Сохранить даже без сервера");
   await page.getByRole("button", { name: "Записать" }).click();
 
   await page.getByRole("button", { name: "История" }).click();

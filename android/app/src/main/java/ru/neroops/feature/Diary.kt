@@ -15,7 +15,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -25,11 +27,75 @@ import ru.neroops.*
 import ru.neroops.data.local.*
 import ru.neroops.data.remote.*
 
-private enum class Tab(val title: String, val icon: ImageVector) {
+internal enum class Tab(val title: String, val icon: ImageVector) {
     TODAY("Сегодня", Icons.Default.Home),
     HISTORY("История", Icons.Default.DateRange),
     REPORTS("Отчёты", Icons.AutoMirrored.Filled.List),
     PROFILE("Профиль", Icons.Default.Person),
+}
+
+@Composable
+internal fun DiaryBar(active: Tab, select: (Tab) -> Unit, add: (() -> Unit)?) {
+    val addButton: @Composable () -> Unit = {
+        if (add != null) {
+            FilledIconButton(
+                onClick = add,
+                modifier = Modifier.size(48.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Icon(Icons.Default.Add, "Добавить запись", Modifier.size(30.dp))
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Reserve the middle action before checking the space for scaled Cyrillic labels.
+        val space = maxWidth - (if (add != null) 48.dp else 0.dp)
+        if (space < 264.dp * LocalDensity.current.fontScale) {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Row(
+                    Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for ((index, pair) in Tab.entries.chunked(2).withIndex()) {
+                        if (index == 1) addButton()
+                        Column(Modifier.weight(1f)) {
+                            for (item in pair) {
+                                Surface(
+                                    selected = active == item,
+                                    onClick = { select(item) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = if (item == active) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surface,
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(item.title, textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                for (item in Tab.entries) {
+                    if (item == Tab.REPORTS) addButton()
+                    NavigationBarItem(
+                        selected = active == item,
+                        onClick = { select(item) },
+                        label = { Text(item.title) },
+                        icon = { Icon(item.icon, null) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -88,41 +154,13 @@ fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
         snackbarHost = { SnackbarHost(messages) },
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            if (root)
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    Tab.entries.forEach { item ->
-                        if (item == Tab.REPORTS && p.writable) {
-                            FilledIconButton(
-                                onClick = { choosing = true },
-                                modifier = Modifier.size(52.dp),
-                                shape = MaterialTheme.shapes.medium,
-                            ) {
-                                Icon(Icons.Default.Add, "Добавить запись", Modifier.size(30.dp))
-                            }
-                        }
-                        NavigationBarItem(
-                            selected = tab == item,
-                            onClick = {
-                                selected = null
-                                tab = item
-                            },
-                            label = {
-                                Text(
-                                    item.title,
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            },
-                            icon = { Icon(item.icon, null) },
-                            colors =
-                                NavigationBarItemDefaults.colors(
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedIconColor =
-                                        MaterialTheme.colorScheme.onPrimaryContainer,
-                                ),
-                        )
-                    }
-                }
+            if (root) {
+                DiaryBar(
+                    active = tab,
+                    select = { selected = null; tab = it },
+                    add = if (p.writable) ({ choosing = true }) else null,
+                )
+            }
         },
     ) { insets ->
         Box(

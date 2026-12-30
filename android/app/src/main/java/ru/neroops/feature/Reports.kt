@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.*
@@ -30,9 +31,18 @@ private fun delta(value: Delta, multiplier: Double = 1.0) =
 
 @Composable
 private fun RowValue(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, Modifier.weight(1f))
-        Text(value, fontWeight = FontWeight.SemiBold)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 266.dp * LocalDensity.current.fontScale) {
+            Column {
+                Hint(label)
+                Text(value, fontWeight = FontWeight.SemiBold)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(label, Modifier.weight(1f))
+                Text(value, fontWeight = FontWeight.SemiBold)
+            }
+        }
     }
 }
 

@@ -135,7 +135,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
   if (screen === "diary") return children;
   return <main className="account-page">
     <section className="settings-card account">
-      <p className="eyebrow">NeroOps</p>
+      <p className="eyebrow"><img src="/icon-192.png" width="36" height="36" alt="" /> NeroOps</p>
       {screen === "login" ? <AccountForm /> : screen === "error" ?
         <><p>Не удалось проверить доступ. Подключитесь к интернету.</p>
           <button className="primary-button" onClick={() => location.reload()}>Повторить</button></> :

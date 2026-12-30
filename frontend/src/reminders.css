@@ -1,5 +1,26 @@
-.reminder-list { margin: 12px 0 20px; }
-.reminder-list > button { width: 100%; }
+.reminder-list { margin-top: -8px; }
+.reminder-list > .secondary-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding-inline: 12px;
+  background: var(--paper);
+  font-size: .9375rem;
+}
+.reminder-list > button svg { flex: 0 0 22px; }
+.reminder-list > button svg:last-child { transform: rotate(90deg); }
+.reminder-list > button[aria-expanded="true"] svg:last-child { transform: rotate(-90deg); }
+.reminder-list .settings-card { display: grid; gap: 10px; margin-top: 10px; }
+.reminder-daily {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.reminder-daily input { margin: 0; width: 22px; height: 22px; accent-color: var(--forest); }
 .reminder-list p { margin: 6px 0; font-size: .88rem; line-height: 1.45; }
 .reminder-list [role=status], .reminder-list [role=alert] { font-weight: 700; }
 .reminder-list article, .reminder-list form { display: grid; gap: 10px; min-width: 0; }
@@ -7,3 +28,11 @@
 .reminder-list input { max-width: 100%; min-width: 0; }
 .reminder-actions { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .reminder-actions button { min-height: 44px; padding: 4px; text-decoration: underline; background: transparent; }
+
+@media (max-width: 350px) {
+  .reminder-list > .secondary-button {
+    padding-inline: 8px;
+    gap: 5px;
+    font-size: .875rem;
+  }
+}

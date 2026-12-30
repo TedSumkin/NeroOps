@@ -60,8 +60,8 @@ android {
         applicationId = "ru.neroops"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 10
-        versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.7"
+        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 11
+        versionName = providers.gradleProperty("releaseName").orNull ?: "1.1.0"
         buildConfigField("String", "SERVER_ADDRESS", "\"$configuredServerAddress\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

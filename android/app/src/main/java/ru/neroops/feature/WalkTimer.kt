@@ -1,6 +1,7 @@
 package ru.neroops.feature
 
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,11 +39,18 @@ fun WalkTimer(profile: Profile, draft: WalkDraft?, model: DiaryViewModel) {
     }
 
     if (draft == null) {
-        OutlinedButton(
+        Button(
             enabled = !busy,
             onClick = { act { model.startWalk(profile) } },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            shape = MaterialTheme.shapes.medium,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
         ) {
+            TypeMark("walk", 32.dp)
+            Spacer(Modifier.width(8.dp))
             Text("Начать прогулку")
         }
         error?.let { FailureText(it) }
