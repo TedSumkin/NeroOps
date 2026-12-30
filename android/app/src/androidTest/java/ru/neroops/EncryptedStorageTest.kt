@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -17,6 +18,31 @@ class EncryptedStorageTest {
             block(this)
         } finally {
             close()
+        }
+    }
+
+    @Test
+    fun refusesUnsafeDestinationAndEmptyKeyWithoutReplacingTheSource() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "test-${freshId()}.db"
+        val file = context.getDatabasePath(name)
+        val staging = File(file.path + ".encrypted")
+        val op = Operation(freshId(), freshId(), Change.CREATE, "keep-on-failure")
+        try {
+            Room.databaseBuilder(context, DiaryDb::class.java, name).build().whileOpen {
+                it.dao().saveOp(op)
+            }
+            val original = file.readBytes()
+            assertTrue(staging.mkdir())
+            assertTrue(runCatching { protectDatabase(file, freshId(), true) }.isFailure)
+            assertTrue(staging.isDirectory)
+            assertTrue(staging.delete())
+            assertTrue(runCatching { protectDatabase(file, "", true) }.isFailure)
+            assertFalse(staging.exists())
+            assertArrayEquals(original, file.readBytes())
+        } finally {
+            staging.delete()
+            context.deleteDatabase(name)
         }
     }
 

@@ -6,6 +6,7 @@ import android.util.Base64
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 import javax.crypto.spec.SecretKeySpec
@@ -88,6 +89,7 @@ private fun SQLiteDatabase.scalar(query: String): String =
     }
 
 private fun inspectDatabase(file: File, password: String, version: Int) {
+    check(Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) && !file.isPlainDatabase())
     SQLiteDatabase.openDatabase(file.path, password, null, SQLiteDatabase.OPEN_READWRITE,
         preserve, null).use { db ->
         check(db.version == version)
@@ -99,16 +101,22 @@ private fun inspectDatabase(file: File, password: String, version: Int) {
 /** Run before opening Room, in the sole app process. No reader can race the rename. */
 internal fun protectDatabase(file: File, password: String, migrate: Boolean) {
     System.loadLibrary("sqlcipher")
-    if (!file.exists()) {
+    require(password.isNotEmpty())
+    if (Files.notExists(file.toPath(), NOFOLLOW_LINKS)) {
         check(migrate)
         return
     }
-    check(file.length() > 0)
+    check(Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) && file.length() > 0)
     if (!file.isPlainDatabase()) return
     check(migrate)
     val temp = File(file.path + ".encrypted")
-    for (suffix in listOf("", "-shm", "-wal", "-journal"))
-        Files.deleteIfExists(File(temp.path + suffix).toPath())
+    val staging = listOf("", "-shm", "-wal", "-journal").map { File(temp.path + it).toPath() }
+    // The app owns this staging name. Refuse links and directories, including dangling links.
+    check(staging.all { Files.notExists(it, NOFOLLOW_LINKS) || Files.isRegularFile(it, NOFOLLOW_LINKS) })
+    staging.forEach { Files.deleteIfExists(it) }
+    // ATTACH inherits OPEN_READWRITE without CREATE. Reserve only the destination,
+    // exclusively and beside the original, so migration can never create a missing source.
+    Files.createFile(temp.toPath())
     try {
         val version = SQLiteDatabase.openDatabase(
             file.path, byteArrayOf(), null, SQLiteDatabase.OPEN_READWRITE, preserve, null
@@ -135,7 +143,7 @@ internal fun protectDatabase(file: File, password: String, migrate: Boolean) {
         Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE,
             StandardCopyOption.REPLACE_EXISTING)
     } finally {
-        temp.delete()
+        staging.forEach { Files.deleteIfExists(it) }
     }
 }
 
