@@ -8,6 +8,7 @@ async function mockDiary(page: Page) {
     if (offline) return route.abort("connectionrefused");
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path.endsWith("/auth/status")) return route.fulfill({ json: { enabled: false } });
     if (path.endsWith("/bootstrap")) return route.fulfill({ json: {
       pet, capabilities: { safe_retries: true, require_if_match: true },
       recent_entries: entries, entry_types: [],
