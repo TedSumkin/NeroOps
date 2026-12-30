@@ -198,6 +198,10 @@ fun ReportsScreen(p: Profile, state: DiaryState, today: LocalDate, model: DiaryV
                     details.comparison.current.to_date == end
             )
             if (requests.accepts(token)) {
+                if (!basic.matchesCoverage(details.recorded_days)) {
+                    problem = "Данные изменились. Обновите отчёт для сравнения."
+                    return@LaunchedEffect
+                }
                 health = details
                 model.cacheReport(p, row.copy(analysis = wire.encodeToString(details)))
             }
@@ -279,7 +283,12 @@ fun ReportsScreen(p: Profile, state: DiaryState, today: LocalDate, model: DiaryV
                     Hint("Последний серверный отчёт · $label")
                     val archived = wire.decodeFromString<Summary>(data.summary)
                     RowValue("Записей на момент загрузки", archived.total_entries.toString())
-                    data.analysis?.let { HealthCards(wire.decodeFromString(it), archived) }
+                    data.analysis?.let {
+                        val saved = wire.decodeFromString<Report>(it)
+                        if (archived.matchesCoverage(saved.recorded_days))
+                            HealthCards(saved, archived)
+                        else Hint("Данные изменились. Обновите отчёт для сравнения.")
+                    }
                 }
             if (summary.weight_series.isNotEmpty())
                 SheetCard {

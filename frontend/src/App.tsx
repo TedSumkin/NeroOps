@@ -742,42 +742,56 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
   const [serverSummary, setServerSummary] = useState<Summary>();
   const [serverHealth, setServerHealth] = useState<HealthReport>();
   const [healthError, setHealthError] = useState(false);
+  const [summaryError, setSummaryError] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   const validRange = Boolean(from && to && from <= to);
+  const pending = entries.some((entry) => entry.sync_status && entry.sync_status !== "synced");
+  const useServer = validRange && online && !pending;
 
   useEffect(() => {
     setServerSummary(undefined);
     setServerHealth(undefined);
     setHealthError(false);
-    if (!online || !validRange) return;
+    setSummaryError(false);
+    if (!useServer) return;
 
     const controller = new AbortController();
     const { signal } = controller;
     fetchSummary(from, to, signal)
       .then((result) => {
-        if (!signal.aborted) setServerSummary(result);
+        if (signal.aborted) return;
+        if (result.from_date === from && result.to_date === to) setServerSummary(result);
+        else setSummaryError(true);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!signal.aborted) setSummaryError(true);
+      });
     fetchHealthReport(from, to, signal)
       .then((result) => {
-        if (!signal.aborted) setServerHealth(result);
+        if (signal.aborted) return;
+        const current = result.comparison.current;
+        if (current.from_date === from && current.to_date === to) setServerHealth(result);
+        else setHealthError(true);
       })
       .catch(() => {
         if (!signal.aborted) setHealthError(true);
       });
     return () => controller.abort();
-  }, [entries, from, to, online, validRange]);
+  }, [entries, from, to, useServer, refresh]);
 
-  const summary = online && serverSummary?.from_date === from && serverSummary.to_date === to
-    ? serverSummary
-    : cachedSummary;
-  const healthReport = online && serverHealth?.comparison.current.from_date === from
-    && serverHealth.comparison.current.to_date === to
-    ? serverHealth
-    : undefined;
-  const noRecords = healthReport?.recorded_days?.current === 0
-    || (!healthReport?.recorded_days && summary === serverSummary && summary.total_entries === 0);
+  const remote = useServer && serverSummary?.from_date === from && serverSummary.to_date === to
+    ? serverSummary : undefined;
+  const details = useServer && serverHealth?.comparison.current.from_date === from
+    && serverHealth.comparison.current.to_date === to ? serverHealth : undefined;
+  const summary = remote ?? cachedSummary;
+  // Never combine remote health metrics with cached counts or a different server snapshot.
+  const recorded = details?.recorded_days?.current;
+  const mismatch = remote && recorded !== undefined
+    && (recorded !== remote.daily_counts.length || (recorded === 0) !== (remote.total_entries === 0));
+  const healthReport = remote && !mismatch ? details : undefined;
+  const noRecords = summary.total_entries === 0;
   const canCompare = !noRecords && (healthReport?.recorded_days?.previous ?? 0) > 0;
-  const scores = healthReport?.comparison.current.average_scores ?? summary.average_scores;
+  const scores = noRecords ? {} : healthReport?.comparison.current.average_scores ?? summary.average_scores;
   // Legacy basic summaries can combine energy from walks and wellbeing.
   const mixedEnergy = !healthReport && summary === serverSummary && summary.counts_by_type.walk > 0;
   const maxDaily = Math.max(1, ...summary.daily_counts.map((item) => item.count));
@@ -799,10 +813,21 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
       </div>
       {!validRange && <p className="subtle-status" role="status">Выберите корректный период</p>}
       {validRange && !online && <p className="subtle-status" role="status">Показаны сохранённые записи. Аналитика здоровья требует связи с сервером.</p>}
-      {validRange && online && !healthReport && (
+      {validRange && online && pending && (
+        <p className="subtle-status" role="status">Есть неотправленные записи. Показана локальная сводка.</p>
+      )}
+      {useServer && !healthReport && (
         <p className="subtle-status" role="status">
-          {healthError ? "Не удалось загрузить аналитику здоровья" : "Обновляю с сервера…"}
+          {summaryError ? "Не удалось загрузить сводку. Показаны сохранённые записи."
+            : mismatch ? "Данные изменились. Обновите отчёт для сравнения."
+            : healthError ? "Не удалось загрузить аналитику здоровья"
+            : details && !remote ? "Жду сводку с сервера…" : "Обновляю с сервера…"}
         </p>
+      )}
+      {useServer && (mismatch || summaryError || healthError) && (
+        <button className="secondary-button" type="button" onClick={() => setRefresh((value) => value + 1)}>
+          Обновить отчёт
+        </button>
       )}
       <section className="report-lead">
         <strong>{summary.total_entries}</strong>

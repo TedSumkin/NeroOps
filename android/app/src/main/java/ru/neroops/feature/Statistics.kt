@@ -6,6 +6,11 @@ import java.time.ZoneId
 import kotlinx.serialization.json.*
 import ru.neroops.data.remote.*
 
+// A write between the summary and analysis requests can change the covered dates.
+fun Summary.matchesCoverage(days: RecordedDays?): Boolean =
+    days == null ||
+        (days.current == daily_counts.size && (total_entries == 0) == (days.current == 0))
+
 // Never mix a server summary with a count from a potentially partial local diary.
 fun displayFreeDays(summary: Summary, free: Long, report: Report?, local: Boolean): Long? =
     when {
