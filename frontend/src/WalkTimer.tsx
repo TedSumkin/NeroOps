@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { changeWalk, getWalk, type WalkDraft } from "./db";
 import { formatDateTime } from "./utils";
@@ -65,7 +66,7 @@ export function WalkTimer({ petId, onSaved }: { petId: string; onSaved: () => vo
     <section className="walk-timer" aria-label="Таймер прогулки">
       {!draft ? (
         <button type="button" className="secondary-button" disabled={busy} onClick={() => act({ type: "start" })}>
-          Начать прогулку
+          <Icon name="walk" /> Начать прогулку
         </button>
       ) : (
         <div className="settings-card">

@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useState } from "react";
 import { enqueue, getMeta, setMeta } from "./db";
 import { diaryDatabase } from "./session";
@@ -156,7 +157,9 @@ export function MedicationReminders({ schedule, record }: {
   };
   return <section className="reminder-list">
     <button type="button" className="secondary-button" aria-expanded={open}
-      onClick={() => setOpen(!open)}>Напоминания о лекарствах</button>
+      onClick={() => setOpen(!open)}>
+      <Icon name="bell" /> Напоминания о лекарствах <Icon name="arrow" />
+    </button>
     {dueCount ? <p role="status">Пора проверить приём · {dueCount}</p> :
       first?.next && <p>Ближайшее · {formatDateTime(first.next.toISOString())}</p>}
     {problem && <p role="alert">{problem}</p>}
@@ -176,7 +179,7 @@ export function MedicationReminders({ schedule, record }: {
           <input required maxLength={200} value={draft.name} onChange={e => setDraft({...draft, name:e.target.value})} /></label>
         <label className="form-field"><span>Дата и время напоминания</span>
           <input type="datetime-local" required value={draft.start} onChange={e => setDraft({...draft, start:e.target.value})} /></label>
-        <label><input type="checkbox" checked={draft.daily} onChange={e => setDraft({...draft, daily:e.target.checked})} /> Ежедневно</label>
+        <label className="reminder-daily"><input type="checkbox" checked={draft.daily} onChange={e => setDraft({...draft, daily:e.target.checked})} /> Ежедневно</label>
         <button className="primary-button" disabled={busy}>Сохранить напоминание</button>
         <button type="button" disabled={busy} className="secondary-button" onClick={() => {setDraft(undefined);setError("");}}>Отмена</button>
       </form> : <button type="button" className="primary-button" onClick={() => edit()}>Новое напоминание</button>}

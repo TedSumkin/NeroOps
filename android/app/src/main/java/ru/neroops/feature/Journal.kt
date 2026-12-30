@@ -13,7 +13,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -72,12 +75,13 @@ fun SyncNotice(p: Profile, state: DiaryState, sync: () -> Unit, signIn: () -> Un
                 Text(if (needsLogin) "Войти" else "Повторить")
             }
         else
-            IconButton(onClick = sync, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = sync, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Refresh, "Сверить дневник", Modifier.size(19.dp))
             }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DayCard(p: Profile, day: LocalDate, entries: List<Entry>) {
     Surface(
@@ -86,7 +90,7 @@ private fun DayCard(p: Profile, day: LocalDate, entries: List<Entry>) {
         shape = MaterialTheme.shapes.extraLarge,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(21.dp)) {
+        Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -99,38 +103,49 @@ private fun DayCard(p: Profile, day: LocalDate, entries: List<Entry>) {
                         style = MaterialTheme.typography.headlineLarge,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        fontSize = 37.sp,
-                        lineHeight = 44.sp,
+                        fontSize = 32.sp,
+                        lineHeight = 38.sp,
                     )
                 }
                 Image(
                     painterResource(R.drawable.neroops),
                     null,
-                    Modifier.size(74.dp)
+                    Modifier.size(60.dp)
                         .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
                         .clip(CircleShape),
                 )
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = Cream.copy(alpha = 0.15f))
-            Spacer(Modifier.height(15.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("feeding" to "Еда", "walk" to "Прогулка", "medication" to "Лекарства")
-                    .forEach { (kind, label) ->
-                        val last = entries.firstOrNull { it.type == kind }
-                        Column {
+            Spacer(Modifier.height(12.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stacked = maxWidth < 248.dp * LocalDensity.current.fontScale
+                val recent = listOf("feeding" to "Еда", "walk" to "Прогулка", "medication" to "Лекарства")
+                FlowRow(
+                    maxItemsInEachRow = if (stacked) 1 else 3,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    recent.forEach { (kind, label) ->
+                        val entry = entries.firstOrNull { it.type == kind }
+                        FlowRow(
+                            Modifier.weight(1f),
+                            maxItemsInEachRow = if (stacked) 2 else 1,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text(
                                 label,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Cream.copy(alpha = 0.8f),
+                                color = Cream.copy(alpha = 0.88f),
                             )
                             Text(
-                                last?.local(p)?.format(clockFormat) ?: "—",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 21.sp,
+                                entry?.local(p)?.format(clockFormat) ?: "—",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontSize = 19.sp,
                             )
                         }
                     }
+                }
             }
         }
     }
@@ -141,17 +156,18 @@ private fun AddTile(type: String, modifier: Modifier = Modifier, click: (String)
     Column(
         modifier
             .clip(MaterialTheme.shapes.medium)
-            .clickable { click(type) }
-            .padding(vertical = 9.dp),
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+            .clickable(role = Role.Button) { click(type) }
+            .padding(vertical = 10.dp, horizontal = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        TypeMark(type, 50.dp)
+        TypeMark(type, 38.dp)
         Text(
             kinds.getValue(type).label,
             style = MaterialTheme.typography.labelMedium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -161,9 +177,18 @@ private val quickEntryTypes =
 
 @Composable
 private fun EntryTypeGrid(types: Iterable<String>, select: (String) -> Unit) {
-    types.chunked(3).forEach { row ->
-        Row(Modifier.fillMaxWidth()) {
-            row.forEach { AddTile(it, Modifier.weight(1f), select) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = (maxWidth / (103.dp * LocalDensity.current.fontScale)).toInt().coerceIn(1, 3)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            types.chunked(columns).forEach { row ->
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    row.forEach { AddTile(it, Modifier.weight(1f).fillMaxHeight(), select) }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
@@ -340,7 +365,10 @@ fun Journal(
                 item { WalkTimer(p, state.walk, model) }
                 item { MedicationReminders(p, recordDose) }
                 item {
-                    Column(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text("Записать", style = MaterialTheme.typography.titleLarge)
                         EntryTypeGrid(quickEntryTypes, add)
                         OutlinedButton(onClick = chooseType, modifier = Modifier.fillMaxWidth()) {
