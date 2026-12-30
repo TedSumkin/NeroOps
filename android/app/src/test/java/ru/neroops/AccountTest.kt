@@ -63,7 +63,8 @@ class AccountTest {
             )
             val token = api.login(mapOf("email" to email, "password" to password)).checkedBody()
             assertEquals("/api/v1/auth/login", server.takeRequest().path)
-            val diary = service(root, email, token.token, http, bearer = true)
+            var rejected = 0
+            val diary = service(root, email, token.token, http, bearer = true, onUnauthorized = { rejected++ })
             server.enqueue(MockResponse().setBody(sampleJson()))
             diary.bootstrap().checkedBody()
             val read = server.takeRequest()
@@ -75,6 +76,15 @@ class AccountTest {
             assertEquals("/api/v1/auth/revoke-all", revoke.path)
             assertEquals("Bearer test-session", revoke.getHeader("Authorization"))
             assertEquals("android", revoke.getHeader("X-NeroOps-Client"))
+            server.enqueue(MockResponse().setResponseCode(400))
+            diary.account("change-password", emptyMap())
+            assertEquals(0, rejected)
+            server.enqueue(MockResponse().setResponseCode(401))
+            diary.bootstrap()
+            assertEquals(1, rejected)
+            server.enqueue(MockResponse().setResponseCode(401))
+            diary.account("change-password", emptyMap())
+            assertEquals(2, rejected)
         }
     }
 }
