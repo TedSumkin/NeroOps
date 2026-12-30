@@ -178,3 +178,77 @@ export async function getMeta<T>(key: string): Promise<T | undefined> {
   const db = await openDatabase();
   return requestResult(db.transaction(META_STORE, "readonly").objectStore(META_STORE).get(key));
 }
+
+export interface WalkDraft {
+  id: string;
+  started: number;
+  ended?: number;
+}
+
+export function getWalk(petId: string): Promise<WalkDraft | undefined> {
+  return getMeta<WalkDraft>(`walk:${petId}`);
+}
+
+type WalkAction =
+  | { type: "start" }
+  | { type: "stop" | "discard"; draft: WalkDraft }
+  | { type: "save"; draft: WalkDraft; minutes: number };
+
+// Check the snapshot and commit the draft or the finished queue item atomically.
+// Another tab may already have saved, cancelled, or started a different walk.
+export async function changeWalk(petId: string, action: WalkAction): Promise<void> {
+  const now = Date.now();
+  const key = `walk:${petId}`;
+  const db = await openDatabase();
+  const tx = db.transaction([META_STORE, QUEUE_STORE, ENTRY_STORE], "readwrite");
+  const meta = tx.objectStore(META_STORE);
+  const read = meta.get(key);
+  let error = "Прогулка изменилась в другой вкладке. Проверьте её ещё раз.";
+  read.onsuccess = () => {
+    const draft: WalkDraft | undefined = read.result;
+    if (action.type === "start") {
+      if (draft) return tx.abort();
+      meta.put({ id: crypto.randomUUID(), started: now }, key);
+      return;
+    }
+    if (!draft || draft.id !== action.draft.id || draft.ended !== action.draft.ended) return tx.abort();
+    if (action.type === "stop") {
+      if (draft.ended !== undefined) return tx.abort();
+      if (now < draft.started) {
+        error = "Время окончания раньше начала. Проверьте часы.";
+        return tx.abort();
+      }
+      meta.put({ ...draft, ended: now }, key);
+      return;
+    }
+    if (action.type === "save") {
+      if (draft.ended === undefined) return tx.abort();
+      if (!Number.isInteger(action.minutes) || action.minutes < 1 || action.minutes > 1440) {
+        error = "Укажите от 1 до 1440 минут.";
+        return tx.abort();
+      }
+      putQueueItem(tx, {
+        id: draft.id,
+        entry: {
+          id: draft.id,
+          pet_id: petId,
+          type: "walk",
+          occurred_at: new Date(draft.started).toISOString(),
+          payload: { ended_at: new Date(draft.ended).toISOString(), duration_minutes: action.minutes },
+          attachments: [],
+          note: null,
+        },
+        status: "pending",
+        files: [],
+      });
+    }
+    meta.delete(key);
+  };
+  try {
+    await committed(tx);
+  } catch (cause) {
+    throw cause ?? new Error(error);
+  } finally {
+    db.close();
+  }
+}

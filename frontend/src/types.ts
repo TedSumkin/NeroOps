@@ -122,6 +122,7 @@ export interface FoodSymptomAssociation {
 }
 
 export interface HealthReport {
+  recorded_days?: { current: number; previous: number };
   comparison: PeriodComparison;
   food_associations: FoodSymptomAssociation[];
 }

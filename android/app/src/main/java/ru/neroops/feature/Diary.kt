@@ -178,6 +178,7 @@ fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
                         tabStates.SaveableStateProvider(tab.name) {
                             Journal(
                                 state,
+                                model,
                                 p,
                                 tab == Tab.HISTORY,
                                 day,

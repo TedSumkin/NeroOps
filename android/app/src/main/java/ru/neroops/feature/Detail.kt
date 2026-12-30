@@ -26,7 +26,7 @@ private fun EntryBody(entry: Entry, p: Profile, title: String) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         val time = entry.local(p)
         Hint("${time.format(dayFormat)} · ${time.format(clockFormat)} · ${p.zone}")
-        for ((label, value) in entry.details()) {
+        for ((label, value) in entry.details(p.zone)) {
             Column {
                 Hint(label)
                 Text(value)
