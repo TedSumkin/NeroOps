@@ -90,3 +90,75 @@ test("a second tab cannot duplicate a walk and cancel leaves no entry", async ({
   await expect(button(page, start)).toBeVisible();
   expect(diary.entries).toHaveLength(1);
 });
+
+test("offline save refreshes another tab's queue and history without closing its form", async ({ page }) => {
+  const diary = await mockDiary(page);
+  const other = await page.context().newPage();
+  await other.goto("/");
+  await button(page, start).click();
+  await button(page, stop).click();
+  await expect(other.getByLabel(minutes)).toBeVisible();
+  await button(other, "Добавить").click();
+  await other.getByLabel("Заголовок").fill("Не потерять");
+  diary.offline(true);
+  await page.getByLabel(minutes).fill("17");
+  await button(page, save).click();
+  await expect(button(other, "1 в очереди")).toBeVisible();
+  await expect(other.getByLabel("Заголовок")).toHaveValue("Не потерять");
+  await button(other, "Закрыть").click();
+  await other.getByRole("button", { name: /История/ }).click();
+  await expect(other.getByText("17 мин", { exact: true })).toBeVisible();
+  await button(page, start).click();
+  await button(page, stop).click();
+  await page.getByLabel(minutes).fill("23");
+  await button(page, save).click();
+  await expect(button(other, "2 в очереди")).toBeVisible();
+  await expect(other.getByText("23 мин", { exact: true })).toBeVisible();
+  expect(diary.entries).toHaveLength(0);
+});
+
+test("focus refreshes offline history when broadcasts are unavailable", async ({ page }) => {
+  const diary = await mockDiary(page);
+  const other = await page.context().newPage();
+  await other.addInitScript(() => Reflect.deleteProperty(window, "BroadcastChannel"));
+  await other.goto("/");
+  await other.getByRole("button", { name: /История/ }).click();
+  diary.offline(true);
+  await button(page, start).click();
+  await button(page, stop).click();
+  await button(page, save).click();
+  await expect(button(page, "1 в очереди")).toBeVisible();
+  await other.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(button(other, "1 в очереди")).toBeVisible();
+  await expect(other.getByText("1 мин", { exact: true })).toBeVisible();
+});
+
+test("walk conflict shows both finish times even if only fractions of a second differ", async ({ page }) => {
+  const diary = await mockDiary(page);
+  const localEnd = "2026-04-16T00:02:07.123Z";
+  const remoteEnd = "2026-04-16T00:02:07.124000Z";
+  await page.route("**/api/v1/entries*", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const entry = route.request().postDataJSON();
+    diary.entries.push({
+      ...entry, version: 1, attachments: [],
+      payload: { ...entry.payload, ended_at: remoteEnd },
+    });
+    return route.fulfill({ status: 409, json: { detail: "Already exists" } });
+  });
+  await page.route("**/api/v1/entries/*", (route) => route.fulfill({ json: diary.entries[0] }));
+  await page.clock.setFixedTime(new Date("2026-04-16T00:01:07Z"));
+  await button(page, start).click();
+  await expect(button(page, stop)).toBeVisible();
+  await page.clock.setFixedTime(new Date(localEnd));
+  await button(page, stop).click();
+  await button(page, save).click();
+  await page.getByRole("button", { name: /История/ }).click();
+  await button(page, "Сверить").click();
+  for (const [title, value] of [["На устройстве", localEnd], ["На сервере", remoteEnd]]) {
+    const variant = page.locator(".review-variant").filter({ hasText: title });
+    await expect(variant).toContainText("Окончание");
+    await expect(variant.locator("time")).toHaveAttribute("datetime", value);
+    await expect(variant.locator("time")).toContainText(value.slice(20, 23));
+  }
+});
