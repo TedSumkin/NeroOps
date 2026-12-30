@@ -6,9 +6,10 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.AtomicFile
+import java.time.Clock
 import java.time.Instant
-import java.time.ZoneId
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -18,19 +19,26 @@ import ru.neroops.NeroApp
 import ru.neroops.R
 import ru.neroops.data.local.Profile
 import ru.neroops.data.local.Vault
+import ru.neroops.data.local.emailExpiry
+import ru.neroops.data.local.expired
 import ru.neroops.data.remote.wire
 
-class ReminderStore(private val context: Context) {
+interface ReminderStorage {
+    fun read(id: String): List<Reminder>
+    fun write(id: String, entries: List<Reminder>)
+}
+
+class ReminderStore(private val context: Context) : ReminderStorage {
     fun file(id: String) = context.noBackupFilesDir.resolve("reminders-$id")
 
-    fun read(id: String): List<Reminder> {
+    override fun read(id: String): List<Reminder> {
         val target = file(id)
         if (!target.exists()) return emptyList()
         val sealed = AtomicFile(target).readFully().decodeToString()
         return wire.decodeFromString(Vault.open("reminders.$id", sealed))
     }
 
-    fun write(id: String, entries: List<Reminder>) {
+    override fun write(id: String, entries: List<Reminder>) {
         val encrypted = Vault.seal("reminders.$id", wire.encodeToString(entries))
         val file = AtomicFile(file(id))
         val stream = file.startWrite()
@@ -76,9 +84,14 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 }
 
-class ReminderAlarm(private val app: NeroApp) {
-    private val mutex = Mutex()
-    private val storage = ReminderStore(app)
+interface ReminderDevice {
+    fun schedule(next: Instant?)
+    fun cancelNotice()
+    fun allowed(): Boolean
+    fun show(): Boolean
+}
+
+private class AndroidReminders(private val app: NeroApp) : ReminderDevice {
     private val announcements = app.getSystemService(NotificationManager::class.java)
     private val alarms = app.getSystemService(AlarmManager::class.java)
     private val alarm =
@@ -89,34 +102,19 @@ class ReminderAlarm(private val app: NeroApp) {
             FLAGS,
         )
 
-    fun monitor(scope: CoroutineScope) = scope.launch {
-        var initial = true
-        app.store.dao
-            .watchActive()
-            .map { it?.session }
-            .distinctUntilChanged()
-            .collect {
-                if (!initial) announcements.cancel(NOTICE)
-                initial = false
-                refresh()
-            }
+    override fun schedule(next: Instant?) {
+        if (next == null) alarms.cancel(alarm)
+        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.toEpochMilli(), alarm)
     }
 
-    suspend fun refresh() {
-        try {
-            update(null)
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            // No names or times in logs. An I/O failure is surfaced by the diary on open.
-        }
-    }
+    override fun cancelNotice() = announcements.cancel(NOTICE)
 
-    fun allowed(): Boolean =
+    override fun allowed(): Boolean =
         announcements.areNotificationsEnabled() &&
             announcements.getNotificationChannel(CHANNEL)?.importance !=
                 NotificationManager.IMPORTANCE_NONE
 
-    private fun show(): Boolean {
+    override fun show(): Boolean {
         if (
             !allowed() ||
                 (Build.VERSION.SDK_INT >= 33 &&
@@ -147,6 +145,50 @@ class ReminderAlarm(private val app: NeroApp) {
         announcements.notify(NOTICE, notice)
         return true
     }
+}
+
+class ReminderAlarm(
+    private val current: suspend () -> Profile?,
+    private val profiles: Flow<Profile?>,
+    private val storage: ReminderStorage,
+    private val device: ReminderDevice,
+    private val clock: () -> Clock = { Clock.systemDefaultZone() },
+) {
+    constructor(app: NeroApp) : this(
+        { app.store.dao.active()?.takeIf(app::serves) },
+        app.store.dao.watchActive().map { it?.takeIf(app::serves) },
+        ReminderStore(app),
+        AndroidReminders(app),
+    )
+
+    private val mutex = Mutex()
+
+    fun allowed() = device.allowed()
+
+    private fun Profile.eligible() =
+        takeIf { it.active && it.secret != null && !it.expired(clock().instant().epochSecond) }
+
+    fun monitor(scope: CoroutineScope) = scope.launch {
+        var initial = true
+        profiles
+            // A 401 can erase the credential without changing the session identifier.
+            .map { it?.eligible()?.session }
+            .distinctUntilChanged()
+            .collect {
+                if (!initial) device.cancelNotice()
+                initial = false
+                refresh()
+            }
+    }
+
+    suspend fun refresh() {
+        try {
+            update(null)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            // No names or times in logs. An I/O failure is surfaced by the diary on open.
+        }
+    }
 
     /** Only one wakeup for the active profile. Never put the drug or identity in an intent. */
     suspend fun update(
@@ -155,26 +197,30 @@ class ReminderAlarm(private val app: NeroApp) {
     ): List<Reminder> =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                val active = app.store.dao.active()?.takeIf { it.secret != null && app.serves(it) }
-                if (expected != null) check(active?.session == expected.session)
+                val active = current()?.eligible()
                 if (active == null) {
-                    alarms.cancel(alarm)
-                    announcements.cancel(NOTICE)
+                    device.schedule(null)
+                    device.cancelNotice()
+                    check(expected == null)
                     return@withLock emptyList()
                 }
+                if (expected != null) check(active.session == expected.session)
                 val existing = storage.read(active.id)
                 val entries = change?.invoke(existing) ?: existing
-                val now = Instant.now()
-                val zone = ZoneId.systemDefault()
-                val states = entries.map { it.at(now, zone) }
+                val local = clock()
+                val now = local.instant()
+                val states = entries.map { it.at(now, local.zone) }
                 val next = states.mapNotNull { it.next }.minOrNull()
-                check(app.store.dao.active()?.session == active.session)
+                check(current()?.eligible()?.session == active.session)
                 if (change != null) storage.write(active.id, entries)
-                if (next == null) alarms.cancel(alarm)
-                else
-                    alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.toEpochMilli(), alarm)
-                if (states.none { it.due != null }) announcements.cancel(NOTICE)
-                if (states.any { it.notify } && show()) {
+                val due = states.any { it.due != null }
+                val expiry = active.emailExpiry()?.let { Instant.ofEpochSecond(it) }
+                // Clear a visible notification at session expiry, even for a one-off dose.
+                device.schedule(
+                    if (due && expiry != null && (next == null || expiry < next)) expiry else next
+                )
+                if (!due) device.cancelNotice()
+                if (states.any { it.notify } && device.show()) {
                     val sent = entries.mapIndexed { i, entry ->
                         if (states[i].notify) entry.copy(notified = states[i].due) else entry
                     }
