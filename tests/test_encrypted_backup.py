@@ -209,3 +209,32 @@ def test_launchd_requires_recipient_before_installing_jobs(tmp_path, monkeypatch
     payload = (agents / "com.neroops.backup.plist").read_bytes()
     assert b"--recipient" in payload and b"recipient.txt" in payload
     assert b"owner.key" not in payload
+
+
+def test_explicit_keys_work_without_home_or_passwd_entry(tmp_path, keys):
+    # Match the VPS systemd service's numeric UID, without changing our real user.
+    script = """
+import os, pwd, runpy, sys
+os.environ.pop("HOME", None)
+def missing(uid):
+    raise KeyError(uid)
+pwd.getpwuid = missing
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    cmd = [sys.executable, "-I", "-c", script, SCRIPT]
+    private, public = keys
+    root = tmp_path / "data"
+    diary(root).close()
+    backup = subprocess.run(
+        [*cmd, "--data-dir", root, "--recipient", public, "--output-dir", tmp_path],
+        text=True,
+        capture_output=True,
+    )
+    assert backup.returncode == 0, backup.stderr
+    restored = tmp_path / "restored"
+    subprocess.run(
+        [*cmd, "--restore", backup.stdout.strip(), "--identity", private, "--data-dir", restored],
+        check=True,
+    )
+    assert (restored / "attachments/proof.pdf").read_bytes() == b"private-attachment-needle"

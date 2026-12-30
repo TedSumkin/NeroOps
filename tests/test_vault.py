@@ -161,7 +161,7 @@ def test_launch_and_compose_guard_against_fallback(tmp_path):
             "bind": {"create_host_path": False},
         } in service["volumes"]
     unit = (ROOT / "deploy/neroops-vault.service").read_text()
-    assert "ExecStartPre=/usr/local/sbin/neroops-vault check" in unit
+    assert "ExecStartPre=/usr/local/sbin/neroops-vault check-owner" in unit
     assert "compose.vps.yaml -f compose.vault.yaml up" in unit
     assert "ExecStartPre=" in unit[: unit.index("ExecStart=")]
     assert "WantedBy=multi-user.target" not in unit
@@ -193,6 +193,7 @@ def test_scoped_key_cannot_start_an_unchecked_mount(tmp_path, path, allow):
                 "deny": "exit 1\n",
                 "docker": f"""case "$*" in
 *Mounts*) echo '{path} {Path(path).parent}/scratch' ;;
+*Config.Env*) echo "$MODE" ;;
 inspect*) echo '{"0" * 64} neroops/neroops' ;;
 esac
 """,
@@ -203,6 +204,11 @@ esac
     result = subprocess.run(["sh", local], env=env, capture_output=True)
     assert (result.returncode == 0) == allow
     assert ("docker start" in (tmp_path / "trace").read_text()) == allow
+    if path == "/srv/neroops-vault/data":
+        assert "deny check-owner" in (tmp_path / "trace").read_text()
+        result = subprocess.run(["sh", local], env={**env, "MODE": "accounts"}, capture_output=True)
+        assert result.returncode != 0
+        assert "deny check-accounts" in (tmp_path / "trace").read_text()
     if allow:
         (tmp_path / "vault").mkdir()
         (tmp_path / "vault/active").touch()
@@ -233,16 +239,65 @@ def test_mac_unlock_uses_only_admin_key_stdin_and_disallows_weak_permissions(tmp
 def test_offsite_backup_unit_has_no_private_key_and_runs_without_root():
     unit = (ROOT / "deploy/neroops-backup.service").read_text()
     assert "User=10001" in unit and "Group=10001" in unit
-    assert "ExecStartPre=+/usr/local/sbin/neroops-vault check" in unit
+    assert "ExecStartPre=+/usr/local/sbin/neroops-vault check-backup" in unit
     assert "--recipient /etc/neroops/recipient.txt" in unit and "--identity" not in unit
 
 
-def test_recovery_to_an_accounts_only_volume(vault):
+@pytest.fixture
+def mounted(vault):
     vault.initialize(KEY)
     (vault.MOUNT / "data").mkdir()
     (vault.MOUNT / "scratch").mkdir()
-    (vault.MOUNT / "data/accounts.sqlite3").write_bytes(b"fixture")
-    vault.check()
+    return vault
+
+
+def test_recovery_to_an_accounts_only_volume(mounted):
+    registry = mounted.MOUNT / "data/accounts.sqlite3"
+    with sqlite3.connect(registry) as db:
+        db.execute("CREATE TABLE users (id TEXT PRIMARY KEY)")
+    with pytest.raises(RuntimeError):
+        mounted.check()  # the owner service must never bootstrap a new empty diary
+    mounted.check("accounts")
+    mounted.check("backup")
+
+
+def test_owner_requires_an_existing_pet_and_real_table(mounted):
+    path = mounted.MOUNT / "data/neroops.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE pets (id TEXT)")
+    with pytest.raises(RuntimeError):
+        mounted.check()
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO pets VALUES ('known')")
+    mounted.check()
+    with pytest.raises(RuntimeError):
+        mounted.check("accounts")
+
+
+@pytest.mark.parametrize("fault", ["bytes", "wrong_table", "link"])
+@pytest.mark.parametrize(("name", "mode"), [("neroops", "owner"), ("accounts", "accounts")])
+def test_reject_substitution_before_boot_or_backup(mounted, name, mode, fault):
+    path = mounted.MOUNT / f"data/{name}.sqlite3"
+    if fault == "bytes":
+        path.write_bytes(b"fixture")
+    elif fault == "wrong_table":
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE other (id TEXT)")
+    else:
+        path.symlink_to(mounted.IMAGE)
+    for role in (mode, "backup"):
+        with pytest.raises((RuntimeError, sqlite3.DatabaseError)):
+            mounted.check(role)
+
+
+def test_empty_owner_must_not_be_published_during_stage(vault):
+    vault.initialize(KEY)
+    with sqlite3.connect(vault.OLD / "neroops.sqlite3") as db:
+        db.execute("CREATE TABLE pets (id TEXT)")
+    with pytest.raises(RuntimeError):
+        vault.stage()
+    assert not (vault.MOUNT / "data").exists()
+    assert not (vault.STATE / "active").exists()
 
 
 def test_backup_runtime_does_not_traverse_root_only_compose_directory():
