@@ -223,6 +223,11 @@ private fun LazyListScope.timeline(
     item { Spacer(Modifier.height(10.dp)) }
 }
 
+internal fun Entry.matchesHistory(query: String, zone: String): Boolean =
+    query.isBlank() ||
+        listOf(title(), note.orEmpty(), details().joinToString { it.second })
+            .any { it.contains(query.trim(), ignoreCase = true) }
+
 @Composable
 fun Journal(
     state: DiaryState,
@@ -255,13 +260,7 @@ fun Journal(
                     (type == null || type == entry.type) &&
                         (from == null || event >= LocalDate.parse(from)) &&
                         (until == null || event <= LocalDate.parse(until)) &&
-                        (query.isBlank() ||
-                            listOf(
-                                    entry.title(),
-                                    entry.note.orEmpty(),
-                                    entry.details().joinToString { it.second },
-                                )
-                                .any { it.contains(query.trim(), ignoreCase = true) })
+                        entry.matchesHistory(query, p.zone)
             }
         }
     val ops =

@@ -40,6 +40,19 @@ class TimedWalkTest {
     }
 
     @Test
+    fun historySearchUsesTheSameLocalEndAfterMidnightAsTheDetailCard() {
+        val began = Instant.parse("2026-04-15T20:58:00Z").toEpochMilli()
+        val draft = WalkDraft("profile", freshId(), began)
+        val entry = draft.stop(began + 247000).entry("pet", 4)
+        val zone = "Europe/Moscow"
+        val end = entry.details(zone).single { it.first == "Окончание прогулки" }.second
+        assertEquals("16.04 · 00:02:07", end)
+        assertTrue(entry.matchesHistory(end, zone))
+        assertFalse(entry.matchesHistory("15.04 · 21:02:07", zone))
+        assertTrue(entry.matchesHistory("15.04 · 21:02:07", "UTC"))
+    }
+
+    @Test
     fun boundsAndClockChangesDoNotCreateInvalidEntries() {
         val stopped = active.stop(active.started)
         assertEquals(1, stopped.suggestedMinutes())
