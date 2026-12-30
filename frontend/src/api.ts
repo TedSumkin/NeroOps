@@ -205,8 +205,15 @@ export async function syncQueue(bootstrap: Bootstrap, onChange?: () => void): Pr
         version = await uploadAttachment(item.entry.id, file.id, file.blob, file.name, version);
       }
       if (item.files.length > 0) {
-        serverEntry = await request<Entry>(`/entries/${item.entry.id}`);
+        const response = await fetch(`/api/v1/entries/${encodeURIComponent(item.id)}`, { cache: "no-store" });
+        if (response.status === 404) throw new SyncConflict("Запись исчезла после отправки. Сверьте её. Файлы остались на устройстве.");
+        await checkResponse(response);
+        serverEntry = await response.json() as Entry;
       }
+      if (serverEntry.id !== item.id || serverEntry.pet_id !== item.entry.pet_id)
+        throw new SyncConflict("Сервер вернул другую запись. Проверьте, что открыт нужный дневник.");
+      if (item.files.some((file) => !serverEntry.attachments?.some((attachment) => attachment.id === file.id)))
+        throw new SyncConflict("Сервер не подтвердил все вложения. Сверьте запись. Файлы остались на устройстве.");
       await completeQueueItem(item.id, serverEntry);
     } catch (error) {
       await updateQueue({

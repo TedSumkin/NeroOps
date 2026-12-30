@@ -11,6 +11,14 @@ import ru.neroops.data.remote.*
 
 private const val KEY = "profile"
 
+internal suspend fun DiaryDao.nextSyncAt(profile: Profile): Long? {
+    if (profile.retryAt > 0) return profile.retryAt
+    if (!profile.writable) return null
+    return operations(profile.id)
+        .filter { it.afterId == null && it.phase == Phase.RETRY }
+        .minOfOrNull { it.retryAt }
+}
+
 object SyncWork {
     private val connected =
         Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -40,11 +48,7 @@ object SyncWork {
     suspend fun scheduleNext(app: NeroApp, p: String) {
         val dao = app.store.dao
         val profile = dao.active()?.takeIf { it.id == p && !it.halted } ?: return
-        val due =
-            dao.operations(p)
-                .filter { it.afterId == null && it.phase == Phase.RETRY }
-                .minOfOrNull { it.retryAt }
-        val at = if (profile.retryAt > 0) profile.retryAt else due ?: return
+        val at = dao.nextSyncAt(profile) ?: return
         val work =
             OneTimeWorkRequestBuilder<WakeWorker>()
                 .setInputData(workDataOf(KEY to p))

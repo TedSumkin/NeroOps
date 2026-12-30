@@ -3,6 +3,7 @@ package ru.neroops
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.runner.RunWith
@@ -76,6 +77,55 @@ class DiaryUiTest {
                     store.dao.removeGroup(id, row.id)
                     store.dao.removeEntry(id, row.id)
                 }
+                Vault.forget(id)
+            }
+        }
+    }
+
+    @Test
+    fun deleteConfirmationCannotDeleteANewerVersion() {
+        val app = compose.activity.application as NeroApp
+        val store = app.store
+        val login = freshId()
+        val id = profileKey(STAND_ORIGIN, login, petId)
+        val profile =
+            Profile.from(STAND_ORIGIN, login, Vault.seal(id, "synthetic"), diary())
+                .copy(halted = true)
+        val original =
+            note("До открытия подтверждения")
+                .copy(
+                    version = 1,
+                    occurred_at = Instant.now().toString(),
+                )
+        val updated = original.copy(version = 2, note = "Правка в браузере")
+        try {
+            runBlocking {
+                app.ready.await()
+                store.activate(profile, diary())
+                store.dao.saveEntry(original.row(id))
+            }
+            waitFor("История")
+            compose.onNodeWithText("История").performClick()
+            waitFor(checkNotNull(original.note))
+            compose.onNodeWithText(checkNotNull(original.note)).performClick()
+            compose.onNodeWithText("Удалить запись").performScrollTo().performClick()
+            runBlocking { store.dao.saveEntry(updated.row(id)) }
+            waitFor(checkNotNull(updated.note))
+            compose.onNode(hasText("Удалить") and hasAnyAncestor(isDialog())).performClick()
+            compose.waitUntil(10_000) { runBlocking { store.dao.operations(id).isNotEmpty() } }
+            runBlocking {
+                val deletion = store.dao.operations(id).single()
+                Assert.assertEquals(Change.DELETE, deletion.kind)
+                Assert.assertEquals(Phase.CONFLICT, deletion.phase)
+                Assert.assertEquals(original.version, deletion.baseVersion)
+                Assert.assertEquals(updated, wire.decodeFromString<Entry>(deletion.remote!!))
+            }
+        } finally {
+            runBlocking {
+                SyncWork.pause(app, id)
+                store.dao.pauseAll()
+                store.dao.removeGroup(id, original.id)
+                store.dao.removeEntry(id, original.id)
                 Vault.forget(id)
             }
         }

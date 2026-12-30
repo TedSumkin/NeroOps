@@ -18,6 +18,8 @@ import ru.neroops.DiaryViewModel
 import ru.neroops.data.local.*
 import ru.neroops.data.remote.*
 
+private data class DetailDecision(val action: String, val entry: Entry, val operation: Operation?)
+
 @Composable
 private fun EntryBody(entry: Entry, p: Profile, title: String) {
     SheetCard {
@@ -53,7 +55,11 @@ fun Detail(
     val canChange = p.writable && op == null && entry.type in kinds
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var decision by remember { mutableStateOf<String?>(null) }
+    var decision by remember(entry.id) { mutableStateOf<DetailDecision?>(null) }
+
+    fun confirm(action: String) {
+        decision = DetailDecision(action, entry, op)
+    }
 
     fun act(block: suspend () -> Unit) {
         if (busy) return
@@ -72,7 +78,7 @@ fun Detail(
 
     decision?.let { choice ->
         val (title, description, label) =
-            when (choice) {
+            when (choice.action) {
                 "delete" ->
                     Triple(
                         "Удалить событие?",
@@ -101,17 +107,17 @@ fun Detail(
         ConfirmDialog(title, description, label, { decision = null }) {
             decision = null
             act {
-                when (choice) {
+                when (choice.action) {
                     "delete" -> {
-                        model.remove(p, entry)
+                        model.remove(p, choice.entry)
                         back()
                     }
                     "accept",
                     "copy" -> {
-                        model.decide(p, checkNotNull(op), choice == "copy")
+                        model.decide(p, checkNotNull(choice.operation), choice.action == "copy")
                         back()
                     }
-                    else -> model.remove(p, entry, choice)
+                    else -> model.remove(p, choice.entry, choice.action)
                 }
             }
         }
@@ -172,9 +178,9 @@ fun Detail(
                 else if (op.phase == Phase.CONFLICT)
                     Hint("Серверный вариант удалён или пока недоступен.")
                 if (op.phase == Phase.CONFLICT && p.writable && entry.type in kinds)
-                    ActionButton("Сохранить отдельной записью", !busy) { decision = "copy" }
+                    ActionButton("Сохранить отдельной записью", !busy) { confirm("copy") }
                 OutlinedButton(
-                    onClick = { decision = "accept" },
+                    onClick = { confirm("accept") },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -200,7 +206,7 @@ fun Detail(
                                 Text(file.filename)
                             }
                             if (canChange)
-                                IconButton(onClick = { decision = file.id }, enabled = !busy) {
+                                IconButton(onClick = { confirm(file.id) }, enabled = !busy) {
                                     Icon(Icons.Default.Delete, "Удалить файл ${file.filename}")
                                 }
                         }
@@ -210,7 +216,7 @@ fun Detail(
                 FilePicker(entry.attachments.size, busy) { uris ->
                     if (uris.isNotEmpty()) act { model.attach(p, entry, uris) }
                 }
-                TextButton(onClick = { decision = "delete" }, enabled = !busy) {
+                TextButton(onClick = { confirm("delete") }, enabled = !busy) {
                     Text(
                         "Удалить запись",
                         color = MaterialTheme.colorScheme.error,

@@ -169,7 +169,7 @@ fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
                             login,
                             edit = { request ->
                                 correction = request?.id
-                                petSnapshot = request?.remote ?: p.petJson
+                                petSnapshot = if (request == null) p.petJson else request.remote
                             },
                             open = { selected = it },
                         )
@@ -240,7 +240,11 @@ private fun ProfileScreen(
                         PetFields(wire.decodeFromString(petOp.remote))
                     }
                     Row {
-                        TextButton(onClick = { edit(petOp) }) { Text("Сверить поля") }
+                        if (petOp.remote != null) {
+                            TextButton(onClick = { edit(petOp) }) { Text("Сверить поля") }
+                        } else {
+                            TextButton(onClick = sync) { Text("Загрузить версию сервера") }
+                        }
                         TextButton(onClick = { accept = true }) { Text("Принять с сервера") }
                     }
                     if (error != null) FailureText(error!!)

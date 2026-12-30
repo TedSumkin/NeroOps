@@ -51,6 +51,14 @@ class Store(val db: DiaryDb) {
 
     suspend fun setCapabilities(profile: Profile, bootstrap: Bootstrap) = db.withTransaction {
         val p = current(profile)
+        val comparison =
+            dao.operations(p.id).firstOrNull {
+                it.kind == Change.PET &&
+                    it.phase in setOf(Phase.CONFLICT, Phase.INVALID) &&
+                    it.remote == null
+            }
+        if (comparison != null && bootstrap.pet.version > 0)
+            dao.saveOp(comparison.copy(remote = wire.encodeToString(bootstrap.pet)))
         val pet =
             if (dao.pending(p.id, PET_TARGET)) p.petJson else wire.encodeToString(bootstrap.pet)
         dao.saveProfile(

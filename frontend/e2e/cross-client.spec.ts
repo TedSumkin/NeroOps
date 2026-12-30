@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Attachment } from "../src/types";
 
 const pet = {
   id: "575badbc-bca5-4263-9161-60e5087a8a77", name: "Неро", version: 1,
@@ -82,62 +83,84 @@ test("checks server capabilities before writing and resumes a never-sent note af
   expect(posted).toHaveLength(1);
 });
 
-test("does not silently recreate a deleted pre-migration entry, preserves the PDF on explicit copy", async ({ page }) => {
-  const posted: typeof event[] = [];
-  const files: string[] = [];
-  const oldFile = "8b29ee9d-7b77-49b7-a753-d63fb1284e39";
-  await page.route("**/api/v1/**", async (route) => {
-    const req = route.request();
-    const path = new URL(req.url()).pathname;
-    if (req.method() === "POST" && path.endsWith("/entries")) {
-      const record = { ...req.postDataJSON(), version: 1, attachments: [] };
-      posted.push(record);
-      return route.fulfill({ json: record });
-    }
-    if (req.method() === "POST" && path.endsWith("/attachments")) {
-      files.push(req.headers()["x-attachment-id"]);
-      expect(req.postDataBuffer()?.toString()).toContain("PDF from previous shell");
-      return route.fulfill({ json: { id: files[0] }, headers: { ETag: '"2"' } });
-    }
-    if (posted.length && path.endsWith("/" + posted[0].id))
-      return route.fulfill({ json: { ...posted[0], version: 2 } });
-    await reads(route, posted);
-  });
-  await history(page);
-  await page.evaluate(async ({ entry, oldFile }) => {
-    await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open("neroops", 1);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const tx = db.transaction(["entries", "queue"], "readwrite");
-        const pdf = new Blob(["PDF from previous shell"], { type: "application/pdf" });
-        tx.objectStore("queue").put({
-          id: entry.id, status: "failed", entry, error: "Lost response",
-          files: [{ id: oldFile, name: "visit.pdf", type: pdf.type, blob: pdf }],
-        });
-        tx.objectStore("entries").put({ ...entry, sync_status: "failed" });
-        tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onabort = () => reject(tx.error);
-      };
+for (const attachmentConfirmed of [true, false]) {
+  test(`explicitly copies a legacy draft and ${attachmentConfirmed ? "confirms the PDF" : "retains an unconfirmed PDF"}`, async ({ page }) => {
+    const posted: (Omit<typeof event, "attachments"> & { attachments: Attachment[] })[] = [];
+    const files: string[] = [];
+    const oldFile = "8b29ee9d-7b77-49b7-a753-d63fb1284e39";
+    await page.route("**/api/v1/**", async (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      if (req.method() === "POST" && path.endsWith("/entries")) {
+        const record = { ...req.postDataJSON(), version: 1, attachments: [] };
+        posted.push(record);
+        return route.fulfill({ json: record });
+      }
+      if (req.method() === "POST" && path.endsWith("/attachments")) {
+        files.push(req.headers()["x-attachment-id"]);
+        expect(req.postDataBuffer()?.toString()).toContain("PDF from previous shell");
+        if (attachmentConfirmed) posted[0] = {
+          ...posted[0], version: 2, attachments: [{
+            id: files[0], filename: "visit.pdf", mime_type: "application/pdf", size_bytes: 23,
+            sha256: "a".repeat(64), created_at: event.occurred_at,
+            url: `/api/v1/attachments/${files[0]}`,
+          }],
+        };
+        return route.fulfill({ json: { id: files[0] }, headers: { ETag: '"2"' } });
+      }
+      if (posted.length && path.endsWith("/" + posted[0].id))
+        return route.fulfill({ json: { ...posted[0], version: 2 } });
+      await reads(route, posted);
     });
-  }, { entry: event, oldFile });
-  await history(page);
-  await expect(page.getByText("С телефона")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Сверить" })).toBeVisible({ timeout: 3000 });
-  expect(posted).toHaveLength(0);
-  await page.getByRole("button", { name: "Сверить" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("Нет записи");
-  await expect(dialog).toContainText("visit.pdf");
-  await dialog.getByRole("button", { name: "Сохранить копию" }).click();
-  await expect(page.getByText("Сохранено")).toBeVisible();
-  expect(posted).toHaveLength(1);
-  expect(posted[0].id).not.toEqual(event.id);
-  expect(posted[0].note).toEqual(event.note);
-  expect(files).toHaveLength(1);
-  expect(files[0]).not.toEqual(oldFile);
-});
+    await history(page);
+    await page.evaluate(async ({ entry, oldFile }) => {
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open("neroops", 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction(["entries", "queue"], "readwrite");
+          const pdf = new Blob(["PDF from previous shell"], { type: "application/pdf" });
+          tx.objectStore("queue").put({
+            id: entry.id, status: "failed", entry, error: "Lost response",
+            files: [{ id: oldFile, name: "visit.pdf", type: pdf.type, blob: pdf }],
+          });
+          tx.objectStore("entries").put({ ...entry, sync_status: "failed" });
+          tx.oncomplete = () => { db.close(); resolve(); };
+          tx.onabort = () => reject(tx.error);
+        };
+      });
+    }, { entry: event, oldFile });
+    await history(page);
+    await expect(page.getByText("С телефона")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Сверить" })).toBeVisible({ timeout: 3000 });
+    expect(posted).toHaveLength(0);
+    await page.getByRole("button", { name: "Сверить" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Нет записи");
+    await expect(dialog).toContainText("visit.pdf");
+    await dialog.getByRole("button", { name: "Сохранить копию" }).click();
+    if (attachmentConfirmed) {
+      await expect(page.getByText("Сохранено")).toBeVisible();
+    } else {
+      await expect(page.getByText("Сервер не подтвердил все вложения", { exact: false })).toBeVisible();
+      await page.reload();
+      await page.getByRole("button", { name: "История" }).click();
+      await page.getByRole("button", { name: "Сверить" }).click();
+      await expect(dialog).toContainText("visit.pdf");
+      const savedBytes = await page.evaluate(async (id) => {
+        const { getQueue } = await import("/src/db.ts");
+        return (await getQueue()).find((item) => item.id === id)?.files[0]?.blob.text();
+      }, posted[0].id);
+      expect(savedBytes).toBe("PDF from previous shell");
+    }
+    expect(posted).toHaveLength(1);
+    expect(posted[0].id).not.toEqual(event.id);
+    expect(posted[0].note).toEqual(event.note);
+    expect(files).toHaveLength(1);
+    expect(files[0]).not.toEqual(oldFile);
+  });
+}
 
 test("accepts the existing version after 409 without creating a second entry", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });

@@ -192,6 +192,62 @@ class SyncTest {
         }
 
     @Test
+    fun serverReadOnlyModeDoesNotScheduleExpiredWriteRetries() = scenario { store, _, engine ->
+        val server = Server()
+        store.create(p, note())
+        val expired = System.currentTimeMillis() - 1000
+        val queued = store.dao.operations(p).single().copy(phase = Phase.RETRY, retryAt = expired)
+        store.dao.saveOp(queued)
+        assertEquals(expired, store.dao.nextSyncAt(store.current(profile)))
+        server.caps = Capabilities(true, false)
+        engine.run(profile, server)
+        val readOnly = store.current(profile)
+        assertFalse(readOnly.writable)
+        assertNull(store.dao.nextSyncAt(readOnly))
+        assertEquals(queued, store.dao.operations(p).single())
+        val readRetry = expired + 120_000
+        assertEquals(readRetry, store.dao.nextSyncAt(readOnly.copy(retryAt = readRetry)))
+        server.caps = Capabilities(true, true)
+        engine.run(profile, server)
+        assertEquals(1, server.creates)
+        assertTrue(store.dao.operations(p).isEmpty())
+    }
+
+    @Test
+    fun refreshRecoversMissingComparisonAfterAProfileConflict() = scenario { store, _, engine ->
+        val draft = profile.pet().copy(name = "С телефона")
+        val remote = profile.pet().copy(name = "Из браузера", version = 2)
+        var comparisonUnavailable = true
+        var patchRejected = false
+        val server =
+            object : Server() {
+                override suspend fun bootstrap(): Response<Bootstrap> {
+                    if (patchRejected && comparisonUnavailable) throw IOException("no response")
+                    return Response.success(
+                        checkNotNull(super.bootstrap().body()).copy(pet = remote)
+                    )
+                }
+
+                override suspend fun editPet(etag: String, fields: PetChanges): Response<Pet> {
+                    patchRejected = true
+                    return errorResponse(412)
+                }
+            }
+        store.changePet(p, draft)
+        engine.run(profile, server)
+        val conflict = store.dao.operations(p).single()
+        assertEquals(Phase.CONFLICT, conflict.phase)
+        assertNull(conflict.remote)
+        comparisonUnavailable = false
+        engine.run(profile, server)
+        val reviewed = store.dao.operations(p).single()
+        assertEquals(conflict.copy(remote = wire.encodeToString(remote)), reviewed)
+        assertEquals(draft, store.current(profile).pet())
+        store.resolvePet(profile, reviewed, remote, draft.copy(version = remote.version))
+        assertEquals(remote.version, store.dao.operations(p).single().baseVersion)
+    }
+
+    @Test
     fun staleProfileCannotPublishOrPrune() = scenario { store, _, engine ->
         val other = Profile.from(profile.address, "other", "encrypted", diary())
         val server =
