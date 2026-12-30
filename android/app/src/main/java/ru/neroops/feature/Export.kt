@@ -14,6 +14,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.*
 import ru.neroops.DiaryViewModel
 import ru.neroops.data.local.Profile
+import ru.neroops.data.local.TemporaryFiles
 import ru.neroops.data.local.downloadArchive
 
 private suspend fun writeArchive(context: Context, file: File, uri: Uri) =
@@ -22,9 +23,9 @@ private suspend fun writeArchive(context: Context, file: File, uri: Uri) =
         try {
             val saved =
                 checkNotNull(resolver.openOutputStream(uri, "wt")).use { out ->
-                    file.inputStream().use { source -> source.copyTo(out, 128 * 1024) }
+                    TemporaryFiles.input(file).use { source -> source.copyTo(out, 128 * 1024) }
                 }
-            check(saved == file.length())
+            check(saved == TemporaryFiles.channel(file).use { it.size() })
         } catch (e: Exception) {
             val deleted = runCatching {
                 DocumentsContract.deleteDocument(resolver, uri)

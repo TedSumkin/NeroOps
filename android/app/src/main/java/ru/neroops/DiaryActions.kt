@@ -178,7 +178,7 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
                                 copy.id,
                                 file.name,
                                 file.mime,
-                                app.files.checked(file).inputStream(),
+                                app.files.verifiedBytes(file).inputStream(),
                             )
                     }
                 }
@@ -192,18 +192,17 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
     suspend fun viewFile(p: Profile, file: Attachment): Intent =
         withContext(Dispatchers.IO) {
             require(file.mime_type in acceptedTypes && file.size_bytes in 0..MAX_BYTES)
-            val dir = File(app.cacheDir, "open/${p.id}/${freshId()}").apply { mkdirs() }
-            val output =
-                File(
-                    dir,
-                    file.filename.replace(Regex("[^0-9a-zA-Z._-]"), "_").trim('.').ifBlank {
-                        "file"
-                    },
-                )
+            val dir = File(app.cacheDir, "open").apply { mkdirs() }
+            val extension = when (file.mime_type) {
+                "application/pdf" -> "pdf"
+                "image/jpeg" -> "jpg"
+                else -> file.mime_type.substringAfter('/')
+            }
+            val output = File(dir, "${freshId()}.$extension")
             try {
                 val digest =
                     session(p).file(requireUuid(file.id)).checkedBody().use { response ->
-                        output.outputStream().use {
+                        TemporaryFiles.output(output).use {
                             response.byteStream().digestTo(it, file.size_bytes)
                         }
                     }
@@ -218,7 +217,7 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
                     .setDataAndType(uri, file.mime_type)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (e: Exception) {
-                dir.deleteRecursively()
+                output.delete()
                 throw e
             }
         }

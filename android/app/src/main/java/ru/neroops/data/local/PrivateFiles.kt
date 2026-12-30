@@ -4,6 +4,10 @@ import java.io.*
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import ru.neroops.data.remote.hex
 import ru.neroops.data.remote.requireUuid
 
@@ -31,7 +35,75 @@ object Discard : OutputStream() {
     override fun write(b: ByteArray, off: Int, len: Int) = Unit
 }
 
-class PrivateFiles(private val root: File) {
+private const val NONCE = 12
+private const val OVERHEAD = NONCE + 16
+private const val INVALID_FILE = "Локальный файл изменился или недоступен. Выберите его снова."
+
+class PrivateFiles(private val root: File, private val key: SecretKey) {
+    private fun cipher(mode: Int, nonce: ByteArray, profile: String, id: String, parent: String) =
+        Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(mode, key, GCMParameterSpec(128, nonce))
+            updateAAD("pending-v1/$profile/$id/$parent".encodeToByteArray())
+        }
+
+    private fun encrypt(source: InputStream, temp: File, profile: String, id: String, parent: String) =
+        FileOutputStream(temp).use { out ->
+            val nonce = ByteArray(NONCE).also(SecureRandom()::nextBytes)
+            val aes = cipher(Cipher.ENCRYPT_MODE, nonce, profile, id, parent)
+            out.write(nonce)
+            val sink = object : OutputStream() {
+                override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    aes.update(b, off, len)?.let { out.write(it) }
+                }
+            }
+            val digest = source.digestTo(sink, MAX_BYTES)
+            out.write(aes.doFinal())
+            out.fd.sync()
+            digest
+        }
+
+    private fun read(file: PendingFile, source: File): ByteArray {
+        require(file.size in 1..MAX_BYTES && source.length() == file.size + OVERHEAD) { INVALID_FILE }
+        val encrypted = source.readBytes()
+        val aes = cipher(Cipher.DECRYPT_MODE, encrypted.copyOf(NONCE), file.profile, file.id, file.parent)
+        val bytes = try {
+            aes.doFinal(encrypted, NONCE, encrypted.size - NONCE)
+        } catch (e: java.security.GeneralSecurityException) {
+            throw IllegalArgumentException(INVALID_FILE, e)
+        }
+        require(bytes.size.toLong() == file.size &&
+            MessageDigest.getInstance("SHA-256").digest(bytes).hex() == file.sha) { INVALID_FILE }
+        return bytes
+    }
+
+    /** Only during an authenticated upgrade. Verify before atomically replacing the source. */
+    fun migrate(pending: List<PendingFile>) {
+        for (file in pending) {
+            val source = path(file.profile, file.id)
+            if (!source.exists()) continue // Leave the existing missing-file recovery UI available.
+            if (source.length() != file.size) {
+                read(file, source)
+                continue
+            }
+            val temp = File(source.path + ".part")
+            try {
+                val digest = source.inputStream().use {
+                    encrypt(it, temp, file.profile, file.id, file.parent)
+                }
+                require(digest == (file.size to file.sha)) { INVALID_FILE }
+                read(file, temp)
+                Files.move(temp.toPath(), source.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+
+    fun verifiedBytes(file: PendingFile): ByteArray = read(file, path(file.profile, file.id))
+
+
     private fun path(profile: String, id: String): File {
         require(Regex("[0-9a-f]{64}").matches(profile))
         return File(File(root, profile), requireUuid(id))
@@ -52,10 +124,7 @@ class PrivateFiles(private val root: File) {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot save attachment")
         val temp = File(folder, "$id.part")
         try {
-            val (size, sha) =
-                FileOutputStream(temp).use { out ->
-                    source.digestTo(out, MAX_BYTES).also { out.fd.sync() }
-                }
+            val (size, sha) = encrypt(source, temp, p, id, parent)
             require(size > 0) { "Выбран пустой файл" }
             val filename =
                 name
@@ -72,13 +141,7 @@ class PrivateFiles(private val root: File) {
 
     fun checked(file: PendingFile): File {
         val path = path(file.profile, file.id)
-        require(
-            path.isFile &&
-                path.length() == file.size &&
-                path.inputStream().use { it.digestTo(Discard, MAX_BYTES).second } == file.sha
-        ) {
-            "Локальный файл изменился или недоступен. Выберите его снова."
-        }
+        read(file, path)
         return path
     }
 

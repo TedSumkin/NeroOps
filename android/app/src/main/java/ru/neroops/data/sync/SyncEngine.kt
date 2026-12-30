@@ -88,7 +88,7 @@ class SyncEngine(private val store: Store, private val files: PrivateFiles) {
             val sending = store.begin(profile, op)
             val local = if (op.kind == Change.UPLOAD) dao.file(p, checkNotNull(op.fileId)) else null
             try {
-                val receipt = deliver(api, op, local?.let { Upload(it) { files.checked(it) } })
+                val receipt = deliver(api, op, local?.let { Upload(it) { files.verifiedBytes(it) } })
                 store.confirm(profile, sending, receipt.entry, receipt.pet)
                 local?.let(files::delete)
             } catch (error: Exception) {

@@ -4,7 +4,7 @@ import android.os.StatFs
 import java.io.*
 import java.util.zip.CRC32
 import java.util.zip.CheckedInputStream
-import java.util.zip.ZipFile
+import org.apache.commons.compress.archivers.zip.ZipFile
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.decodeFromStream
@@ -81,9 +81,16 @@ private fun Reader.eachCsvRow(consume: (List<String>) -> Unit) {
 
 @OptIn(ExperimentalSerializationApi::class)
 fun verifyExport(file: File, petId: String): Int =
-    ZipFile(file).use { zip ->
+    TemporaryFiles.channel(file).use { source ->
+        ZipFile.builder().setSeekableByteChannel(source).get().use { zip ->
+            validate(zip, petId)
+        }
+    }
+
+@OptIn(ExperimentalSerializationApi::class)
+private fun validate(zip: ZipFile, petId: String): Int {
         val names =
-            zip.entries()
+            zip.entries
                 .asSequence()
                 .map { item ->
                     require(
@@ -136,7 +143,7 @@ fun verifyExport(file: File, petId: String): Int =
             if (count == 1) blobs.remove(key) else blobs[key] = count - 1
         }
         require(blobs.isEmpty()) { "Архив содержит не все вложения" }
-        paths.size
+        return paths.size
     }
 
 suspend fun downloadArchive(folder: File, api: DiaryApi, petId: String): File {
@@ -151,7 +158,7 @@ suspend fun downloadArchive(folder: File, api: DiaryApi, petId: String): File {
             var available = availableBytes()
             require(available > maxOf(0L, length)) { "Недостаточно места для архива" }
             val input = response.byteStream()
-            FileOutputStream(temporary).use { out ->
+            TemporaryFiles.output(temporary).use { out ->
                 val buffer = ByteArray(128 * 1024)
                 var total = 0L
                 while (true) {
@@ -165,7 +172,6 @@ suspend fun downloadArchive(folder: File, api: DiaryApi, petId: String): File {
                     available -= n
                 }
                 require(length < 0 || length == total) { "Загрузка прервалась" }
-                out.fd.sync()
             }
         }
         try {

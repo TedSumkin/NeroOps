@@ -11,6 +11,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
@@ -25,14 +27,18 @@ class NeroApp : Application() {
 
     fun serves(profile: Profile): Boolean = serverOrigin == profile.address
 
-    val store by lazy { Store(DiaryDb.open(this)) }
-    val files by lazy { PrivateFiles(filesDir.resolve("pending")) }
+    private val keys by lazy { StorageKeys.load(this) }
+    val store by lazy { Store(DiaryDb.open(this, keys)) }
+    val files by lazy { PrivateFiles(filesDir.resolve("pending"), keys.fileKey) }
     private val startup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val ready by lazy {
         startup.async {
-            files.cleanup(store.dao.files())
-            cacheDir.resolve("exports").deleteRecursively()
-            cacheDir.resolve("open").deleteRecursively()
+            check(cacheDir.resolve("exports").deleteRecursively())
+            check(cacheDir.resolve("open").deleteRecursively())
+            val pending = store.dao.files()
+            if (keys.migrating) files.migrate(pending)
+            files.cleanup(pending)
+            keys.finish()
         }
     }
 
@@ -45,17 +51,33 @@ class NeroApp : Application() {
 class MainActivity : ComponentActivity() {
     private val model by viewModels<DiaryViewModel>()
 
-    override fun onStart() {
-        super.onStart()
-        model.refresh()
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             NeroTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    // Do not instantiate the view model until both migrations have completed.
+                    var unlocked by remember { mutableStateOf<Boolean?>(null) }
+                    LaunchedEffect(Unit) {
+                        unlocked = try {
+                            (application as NeroApp).ready.await()
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                    if (unlocked != true) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            if (unlocked == null) CircularProgressIndicator()
+                            else Text("Не удалось открыть локальный дневник. Синхронизация остановлена. " +
+                                "Проверьте свободное место и доступ к ключу. Не удаляйте данные приложения.")
+                        }
+                        return@Surface
+                    }
+                    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refresh() }
                     val screen by model.state.collectAsStateWithLifecycle()
                     val auth by model.login.collectAsStateWithLifecycle()
                     val profile = screen.profile

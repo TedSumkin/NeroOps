@@ -56,6 +56,7 @@ class ExportTest {
             assertFalse(first.readBytes().copyOf(64).contentEquals(payload.copyOf(64)))
             assertArrayEquals(payload, TemporaryFiles.input(first).use { it.readBytes() })
             TemporaryFiles.channel(first).use { channel ->
+                assertEquals(payload.size.toLong(), channel.size())
                 val tail = java.nio.ByteBuffer.allocate(10)
                 channel.position(payload.size - 10L)
                 assertEquals(10, channel.read(tail))

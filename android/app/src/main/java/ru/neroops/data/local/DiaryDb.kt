@@ -299,9 +299,12 @@ abstract class DiaryDb : RoomDatabase() {
                 }
             }
 
-        fun open(context: Context): DiaryDb =
-            Room.databaseBuilder(context.applicationContext, DiaryDb::class.java, "neroops.db")
+        fun open(context: Context, keys: StorageKeys): DiaryDb {
+            protectDatabase(context.getDatabasePath(DIARY_NAME), keys.password, keys.migrating)
+            return Room.databaseBuilder(context.applicationContext, DiaryDb::class.java, DIARY_NAME)
+                .openHelperFactory(protectedFactory(keys.password))
                 .addMigrations(REPORT_CACHE, RATE_LIMIT, WALK_TIMER)
                 .build()
+        }
     }
 }
