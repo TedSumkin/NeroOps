@@ -355,12 +355,16 @@ function EntryForm({
     Object.fromEntries(
       Object.entries(editing?.payload ?? {}).map(([key, value]) => [
         key,
-        value == null ? "" : Array.isArray(value) ? value.join(", ") : String(value),
+        key === "commands" || value == null ? "" : String(value),
       ]),
     ), [editing],
   );
   const [values, setValues] = useState(initialValues);
-  const [exercises, setExercises] = useState<string[]>([]);
+  // Saved commands are separate snapshots. Only split newly typed free text.
+  const [exercises, setExercises] = useState<string[]>(() => {
+    const saved = editing?.payload.commands;
+    return Array.isArray(saved) ? [...saved] : [];
+  });
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -378,10 +382,10 @@ function EntryForm({
     setSaving(true);
     setError("");
     try {
-      // Keep unedited server values intact, including nullable fields and
-      // Android training commands that may themselves contain commas.
+      // Keep unedited server values intact, including nullable fields.
       const payload: Record<string, unknown> = { ...editing?.payload };
       for (const field of definition.fields) {
+        if (field.name === "commands") continue;
         const value = values[field.name];
         if (field.required && !value) throw new Error(`Заполните поле «${field.label}»`);
         if (editing && value === initialValues[field.name]) continue;
@@ -389,20 +393,18 @@ function EntryForm({
           delete payload[field.name];
           continue;
         }
-        if (field.name === "commands") {
-          payload[field.name] = value.split(",").map((item) => item.trim()).filter(Boolean);
-        } else if (field.kind === "number" || field.kind === "score") {
+        if (field.kind === "number" || field.kind === "score") {
           payload[field.name] = Number(value);
         } else {
           payload[field.name] = value;
         }
       }
 
-      if (type === "training" && exercises.length) {
-        const commands: string[] = Array.isArray(payload.commands) ? [...payload.commands] : [];
-        for (const name of exercises) {
-          if (!commands.includes(name)) commands.push(name);
-        }
+      if (type === "training") {
+        const typed = (values.commands ?? "").split(",").map(item => item.trim()).filter(Boolean);
+        const commands = editing
+          ? [...exercises, ...typed.filter(item => !exercises.includes(item))]
+          : [...typed, ...exercises.filter(item => !typed.includes(item))];
         if (commands.length > 30) throw new Error("Допустимо до 30 команд");
         payload.commands = commands;
       }

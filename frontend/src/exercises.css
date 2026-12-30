@@ -29,3 +29,10 @@
 .exercise-list p { margin: 0; font-size: .9rem; line-height: 1.5; }
 .exercise-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .exercise-actions button { flex: 1 1 120px; }
+.exercise-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.exercise-list .exercise-chips button {
+  max-width: 100%;
+  background: var(--cream);
+  overflow-wrap: anywhere;
+}
+.exercise-chips span { font-weight: 700; padding-inline-start: 6px; }

@@ -108,7 +108,16 @@ export function Exercises({ pet, selection }: { pet: string; selection?: Selecti
     <section className={"exercise-list" + (selection ? "" : " settings-card")}>
       <button type="button" className="secondary-button" aria-expanded={open}
         disabled={busy} onClick={() => setOpen(!open)}>Упражнения</button>
-      {!open && selection && selection.names.length > 0 && <p>{selection.names.join(" · ")}</p>}
+      {selection && selection.names.length > 0 && (
+        <div className="exercise-chips" role="group" aria-label="Команды в тренировке">
+          {selection.names.map((name, index) => (
+            <button type="button" key={index} aria-label={"Убрать команду " + name}
+              onClick={() => selection.select(selection.names.filter((_, i) => i !== index))}>
+              {name} <span aria-hidden="true">×</span>
+            </button>
+          ))}
+        </div>
+      )}
       {open && (
         <>
           {message && <p role="status">{message}</p>}
