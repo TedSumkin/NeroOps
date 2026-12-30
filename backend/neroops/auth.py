@@ -17,7 +17,7 @@ AUTH = "/api/v1/auth"
 COOKIE = "__Host-neroops"
 PUBLIC = {
     AUTH + "/" + name
-    for name in ("status", "register", "resend", "forgot", "verify", "reset", "login")
+    for name in ("ready", "status", "register", "resend", "forgot", "verify", "reset", "login")
 }
 
 
@@ -43,6 +43,8 @@ class AccountGuard:
         if path == "/api/v1/health":
             return await self.app(scope, receive, send)
         if accounts is None:
+            if path == AUTH + "/ready" or "x-neroops-require-accounts" in headers:
+                return await refuse(403)
             if path.startswith(AUTH + "/") and path != AUTH + "/status":
                 return await refuse(404)
             if (
@@ -152,6 +154,11 @@ def describe(who: Identity | None):
     if who is None:
         return {"enabled": True}
     return {"enabled": True, "id": who.id, "email": who.email, "expires": who.expires}
+
+
+@router.get("/ready", status_code=204)
+def ready():
+    """Used by the account-only proxy. The owner guard rejects this endpoint."""
 
 
 @router.get("/status")
