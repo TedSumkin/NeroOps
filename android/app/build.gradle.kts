@@ -17,7 +17,7 @@ val signing = Properties().apply {
     if (propertiesFile.isFile) propertiesFile.inputStream().use { load(it) }
 }
 
-val defaultServerAddress = providers
+val configuredServerAddress = providers
     .fileContents(rootProject.layout.projectDirectory.file("neroops.local.properties"))
     .asText
     .orElse("")
@@ -36,6 +36,8 @@ val defaultServerAddress = providers
         }
         uri.toASCIIString().trimEnd('/')
     }
+    .get()
+val standDir = providers.environmentVariable("NEROOPS_STAND_DIR").orNull
 
 android {
     namespace = "ru.neroops"
@@ -50,9 +52,9 @@ android {
         applicationId = "ru.neroops"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 9
-        versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.6"
-        buildConfigField("String", "DEFAULT_SERVER_ADDRESS", "\"${defaultServerAddress.get()}\"")
+        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 10
+        versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.7"
+        buildConfigField("String", "SERVER_ADDRESS", "\"$configuredServerAddress\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -69,6 +71,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (standDir != null) buildConfigField("String", "SERVER_ADDRESS", "\"https://127.0.0.1:18443\"")
         }
         release {
             signingConfig = signingConfigs.findByName("owner")
@@ -86,13 +89,21 @@ android {
         getByName("test").resources.directories.add("../../tests/fixtures/android")
         getByName("androidTest").assets.directories.add("schemas")
         getByName("androidTest").assets.directories.add("../../tests/fixtures/android")
-        providers.environmentVariable("NEROOPS_STAND_DIR").orNull?.let { stand ->
+        standDir?.let { stand ->
             getByName("debug").res.directories.add("$stand/res")
             getByName("androidTest").assets.directories.add("$stand/test-assets")
         }
     }
     packaging.resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/LICENSE.md", "META-INF/LICENSE-notice.md")
     lint { abortOnError = true }
+}
+
+tasks.matching { it.name == "generateReleaseBuildConfig" }.configureEach {
+    doFirst {
+        require(configuredServerAddress.isNotEmpty()) {
+            "Set server.address in android/neroops.local.properties before building a release."
+        }
+    }
 }
 
 ksp { arg("room.schemaLocation", file("schemas").absolutePath) }

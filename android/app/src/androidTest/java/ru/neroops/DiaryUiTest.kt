@@ -3,6 +3,8 @@ package ru.neroops
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.workDataOf
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import org.junit.*
@@ -10,6 +12,7 @@ import org.junit.runner.RunWith
 import ru.neroops.data.local.*
 import ru.neroops.data.remote.*
 import ru.neroops.data.sync.SyncWork
+import ru.neroops.data.sync.SyncWorker
 
 @RunWith(AndroidJUnit4::class)
 class DiaryUiTest {
@@ -23,6 +26,7 @@ class DiaryUiTest {
 
     @Test
     fun todayOffersEveryEntryTypeAndSavesTrainingOffline() {
+        Assume.assumeTrue(BuildConfig.SERVER_ADDRESS == STAND_ORIGIN)
         val app = compose.activity.application as NeroApp
         val store = app.store
         val login = freshId()
@@ -84,6 +88,7 @@ class DiaryUiTest {
 
     @Test
     fun deleteConfirmationCannotDeleteANewerVersion() {
+        Assume.assumeTrue(BuildConfig.SERVER_ADDRESS == STAND_ORIGIN)
         val app = compose.activity.application as NeroApp
         val store = app.store
         val login = freshId()
@@ -133,6 +138,7 @@ class DiaryUiTest {
 
     @Test
     fun signOutErasesAccessButKeepsTheOfflineQueue() {
+        Assume.assumeTrue(BuildConfig.SERVER_ADDRESS == STAND_ORIGIN)
         val app = compose.activity.application as NeroApp
         val store = app.store
         val item = note()
@@ -150,7 +156,7 @@ class DiaryUiTest {
             compose.onNodeWithText("Профиль").performClick()
             compose.onNodeWithText("Выйти на этом устройстве").performScrollTo().performClick()
             compose.onNode(hasText("Выйти") and hasAnyAncestor(isDialog())).performClick()
-            waitFor("Адрес сервера")
+            waitFor("Пароль")
             compose.onNodeWithText("В очереди на телефоне", substring = true).assertExists()
             runBlocking {
                 Assert.assertNull(store.dao.active())
@@ -170,14 +176,60 @@ class DiaryUiTest {
     }
 
     @Test
+    fun keepsOldServerQueueWithoutOpeningThatDiary() {
+        val app = compose.activity.application as NeroApp
+        val store = app.store
+        val address = "https://127.0.0.1:18444"
+        val login = freshId()
+        val id = profileKey(address, login, petId)
+        val profile = Profile.from(address, login, Vault.seal(id, "synthetic"), diary())
+        val item = note("Очередь старого сервера")
+        try {
+            runBlocking {
+                app.ready.await()
+                store.activate(profile, diary())
+                store.create(id, item)
+            }
+            compose.waitUntil(20_000) {
+                compose
+                    .onAllNodesWithText("В очереди на телефоне", substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            compose.onNodeWithText("Подключить дневник").assertExists()
+            compose.onNodeWithText("История").assertDoesNotExist()
+            compose.onNodeWithText(address).assertDoesNotExist()
+            runBlocking {
+                val stored = store.current(profile)
+                val worker =
+                    TestListenableWorkerBuilder<SyncWorker>(app)
+                        .setInputData(workDataOf("profile" to id))
+                        .build()
+                worker.doWork()
+                Assert.assertEquals(stored, store.current(profile))
+                Assert.assertEquals(item, store.dao.row(id, item.id)?.entry())
+                Assert.assertEquals(item.id, store.dao.operations(id).single().target)
+            }
+        } finally {
+            runBlocking {
+                SyncWork.pause(app, id)
+                store.dao.pauseAll()
+                store.dao.removeGroup(id, item.id)
+                store.dao.removeEntry(id, item.id)
+                Vault.forget(id)
+            }
+        }
+    }
+
+    @Test
     fun logsInAndCreatesAnEntryThroughNativeScreens() {
         val password = standPassword()
         val app = compose.activity.application as NeroApp
         val api = service(STAND_ORIGIN, "tester", password)
         val title = "Прогулка у реки " + freshId().take(4)
         try {
-            waitFor("Адрес сервера")
-            compose.onNodeWithText("Адрес сервера").performTextReplacement(STAND_ORIGIN)
+            waitFor("Пароль")
+            compose.onNodeWithText("Адрес сервера").assertDoesNotExist()
             compose.onNodeWithText("Логин").performTextInput("tester")
             compose.onNodeWithText("Пароль").performTextInput(password)
             compose.onNodeWithText("Подключить дневник").performScrollTo().performClick()

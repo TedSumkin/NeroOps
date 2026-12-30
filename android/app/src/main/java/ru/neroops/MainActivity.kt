@@ -21,6 +21,10 @@ import ru.neroops.data.sync.SyncWork
 import ru.neroops.feature.*
 
 class NeroApp : Application() {
+    val serverOrigin by lazy { runCatching { origin(BuildConfig.SERVER_ADDRESS) }.getOrNull() }
+
+    fun serves(profile: Profile): Boolean = serverOrigin == profile.address
+
     val store by lazy { Store(DiaryDb.open(this)) }
     val files by lazy { PrivateFiles(filesDir.resolve("pending")) }
     private val startup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -66,6 +70,7 @@ class MainActivity : ComponentActivity() {
                                 screen.pending + screen.others,
                                 auth.busy,
                                 auth.error,
+                                model.serverConfigured,
                                 if (profile == null) null else model::stay,
                                 model::connect,
                             )
@@ -98,9 +103,13 @@ data class DiaryState(
 @OptIn(ExperimentalCoroutinesApi::class)
 class DiaryViewModel(application: Application) : DiaryActions(application) {
     val login = MutableStateFlow(LoginState())
+    val serverConfigured: Boolean
+        get() = app.serverOrigin != null
+
     val state =
         dao.watchActive()
-            .flatMapLatest { p ->
+            .flatMapLatest { active ->
+                val p = active?.takeIf(app::serves)
                 if (p == null) dao.watchOtherPending("").map { count -> DiaryState(others = count) }
                 else
                     combine(
@@ -143,21 +152,26 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
     fun refresh() =
         viewModelScope.launch(Dispatchers.IO) {
             app.ready.await()
-            dao.active()?.takeUnless { it.halted }?.let { SyncWork.enqueue(app, it.id) }
+            dao.active()
+                ?.takeIf { !it.halted && app.serves(it) }
+                ?.let { SyncWork.enqueue(app, it.id) }
         }
 
-    fun connect(address: String, username: String, password: String) {
+    fun connect(username: String, password: String) {
         if (login.value.busy) return
         login.value = LoginState(true, true)
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val address =
+                    app.serverOrigin
+                        ?: throw ApiProblem(Action.HALT, "В этой сборке не настроено подключение.")
                 val api =
                     try {
                         service(address, username, password)
                     } catch (_: IllegalArgumentException) {
                         throw ApiProblem(
                             Action.CORRECT,
-                            "Нужен адрес вида https://адрес:8443 и логин без двоеточия.",
+                            "Проверьте логин. Он не должен содержать двоеточие.",
                         )
                     }
                 val diary = api.connect()

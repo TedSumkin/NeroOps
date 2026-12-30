@@ -17,7 +17,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.neroops.BuildConfig
 import ru.neroops.R
 import ru.neroops.data.local.Profile
 
@@ -27,12 +26,10 @@ fun LoginScreen(
     pending: Int,
     busy: Boolean,
     error: String?,
+    serverConfigured: Boolean,
     onCancel: (() -> Unit)? = null,
-    connect: (String, String, String) -> Unit,
+    connect: (String, String) -> Unit,
 ) {
-    var address by rememberSaveable(profile?.id) {
-        mutableStateOf(profile?.address ?: BuildConfig.DEFAULT_SERVER_ADDRESS)
-    }
     var login by rememberSaveable(profile?.id) { mutableStateOf(profile?.login.orEmpty()) }
     // Password text must not enter saved state or the IME's learning dictionary.
     var password by remember { mutableStateOf("") }
@@ -72,19 +69,8 @@ fun LoginScreen(
                 style = MaterialTheme.typography.headlineLarge,
             )
             Hint(
-                if (pending == 0) "Укажите адрес NeroOps и данные для входа в дневник."
+                if (pending == 0) "Введите логин и пароль дневника."
                 else "В очереди на телефоне — $pending. Для отправки вернитесь в тот же профиль."
-            )
-            OutlinedTextField(
-                address,
-                { address = it },
-                Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                singleLine = true,
-                label = { Text("Адрес сервера") },
-                placeholder = { Text("https://адрес:8443") },
-                keyboardOptions =
-                    KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
             )
             OutlinedTextField(
                 login,
@@ -111,12 +97,13 @@ fun LoginScreen(
                         imeAction = ImeAction.Done,
                     ),
             )
-            if (error != null) FailureText(error)
+            if (!serverConfigured) FailureText("В этой сборке не настроено подключение.")
+            else if (error != null) FailureText(error)
             ActionButton(
                 if (busy) "Подключаемся…" else "Подключить дневник",
-                !busy && address.isNotBlank() && login.isNotBlank() && password.isNotEmpty(),
+                serverConfigured && !busy && login.isNotBlank() && password.isNotEmpty(),
             ) {
-                connect(address.trim(), login.trim(), password)
+                connect(login.trim(), password)
             }
             Hint("Подключение по HTTPS. Пароль хранится на этом устройстве в зашифрованном виде.")
             if (onCancel != null)

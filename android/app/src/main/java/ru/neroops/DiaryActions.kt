@@ -35,6 +35,9 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
     suspend fun session(p: Profile): DiaryApi =
         withContext(Dispatchers.IO) {
             val current = store.current(p)
+            val address =
+                app.serverOrigin?.takeIf { it == current.address }
+                    ?: throw ApiProblem(Action.HALT, "Профиль относится к другому дневнику.")
             if (current.blockedUntil > System.currentTimeMillis())
                 throw ApiProblem(Action.RETRY, RATE_LIMITED, 429)
             val password =
@@ -46,7 +49,7 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
                     }
                     throw ApiProblem(Action.HALT, LOGIN_REQUIRED)
                 }
-            val api = service(p.address, p.login, password)
+            val api = service(address, p.login, password)
             val remote = api.bootstrap().checkedBody().checked()
             if (remote.pet.id != p.petId) throw ApiProblem(Action.HALT, LOGIN_REQUIRED)
             store.current(p)

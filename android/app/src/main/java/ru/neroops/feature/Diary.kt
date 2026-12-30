@@ -269,7 +269,6 @@ private fun ProfileScreen(
         }
         SheetCard {
             Text("Синхронизация", style = MaterialTheme.typography.titleMedium)
-            Text(p.address)
             Hint("${p.login} · ${p.zone}")
             SyncNotice(p, state, sync, login)
             p.lastFull?.let {
