@@ -302,7 +302,7 @@ fun sameContent(left: Entry, right: Entry): Boolean =
         left.note == right.note &&
         left.canonical() == right.canonical()
 
-fun Entry.details(zone: String = "UTC"): List<Pair<String, String>> {
+fun Entry.details(zone: String): List<Pair<String, String>> {
     val fields = kinds[type]?.fields?.associateBy { it.key }.orEmpty()
     return payload.mapNotNull { (key, element) ->
         val field = fields[key]

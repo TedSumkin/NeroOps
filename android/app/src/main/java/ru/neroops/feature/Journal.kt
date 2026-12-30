@@ -225,7 +225,7 @@ private fun LazyListScope.timeline(
 
 internal fun Entry.matchesHistory(query: String, zone: String): Boolean =
     query.isBlank() ||
-        listOf(title(), note.orEmpty(), details().joinToString { it.second })
+        listOf(title(), note.orEmpty(), details(zone).joinToString { it.second })
             .any { it.contains(query.trim(), ignoreCase = true) }
 
 @Composable
