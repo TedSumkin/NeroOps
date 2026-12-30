@@ -149,7 +149,7 @@ val kinds =
             ),
         "training" to
             Kind(
-                "Тренировка",
+                "Дрессировка",
                 listOf(
                     duration,
                     Field("commands", "Команды, по одной в строке", Input.COMMANDS),

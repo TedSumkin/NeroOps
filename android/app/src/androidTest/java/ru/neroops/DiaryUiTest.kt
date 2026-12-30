@@ -21,6 +21,67 @@ class DiaryUiTest {
     }
 
     @Test
+    fun todayOffersEveryEntryTypeAndSavesTrainingOffline() {
+        val app = compose.activity.application as NeroApp
+        val store = app.store
+        val login = freshId()
+        val id = profileKey(STAND_ORIGIN, login, petId)
+        val profile =
+            Profile.from(STAND_ORIGIN, login, Vault.seal(id, "synthetic"), diary())
+                .copy(halted = true)
+        try {
+            runBlocking {
+                app.ready.await()
+                store.activate(profile, diary())
+            }
+            waitFor("История")
+            val list = compose.onNode(hasScrollToIndexAction())
+            val allTypes = hasText("Все типы записей")
+            list.performScrollToNode(allTypes)
+            compose.onNode(allTypes).performClick()
+            for (label in
+                listOf(
+                    "Кормление",
+                    "Прогулка",
+                    "Лекарство",
+                    "Симптом",
+                    "Самочувствие",
+                    "Вес",
+                    "Дрессировка",
+                    "Ветеринар",
+                    "Заметка",
+                )) {
+                compose.onNode(hasText(label) and hasAnyAncestor(isDialog())).assertHasClickAction()
+            }
+            compose.onNodeWithContentDescription("Закрыть").performClick()
+            val training = hasText("Дрессировка")
+            list.performScrollToNode(training)
+            compose.onNode(training).performClick()
+            compose.onNodeWithText("Длительность, мин *").performTextInput("12")
+            compose.onNodeWithText("Команды, по одной в строке").performTextInput("Рядом\nСидеть")
+            compose.onNodeWithText("Сохранить запись").performScrollTo().performClick()
+            waitFor("История")
+            runBlocking {
+                val entry = store.dao.entries(id).single().entry()
+                Assert.assertEquals("training", entry.type)
+                Assert.assertEquals("12", entry.payload["duration_minutes"].toString())
+                Assert.assertEquals("[\"Рядом\",\"Сидеть\"]", entry.payload["commands"].toString())
+                Assert.assertEquals(Change.CREATE, store.dao.operations(id).single().kind)
+            }
+        } finally {
+            runBlocking {
+                SyncWork.pause(app, id)
+                store.dao.pauseAll()
+                for (row in store.dao.entries(id)) {
+                    store.dao.removeGroup(id, row.id)
+                    store.dao.removeEntry(id, row.id)
+                }
+                Vault.forget(id)
+            }
+        }
+    }
+
+    @Test
     fun signOutErasesAccessButKeepsTheOfflineQueue() {
         val app = compose.activity.application as NeroApp
         val store = app.store

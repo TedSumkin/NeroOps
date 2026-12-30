@@ -149,9 +149,21 @@ private fun AddTile(type: String, modifier: Modifier = Modifier, click: (String)
         Text(
             kinds.getValue(type).label,
             style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+private val quickEntryTypes =
+    listOf("feeding", "walk", "medication", "symptom", "wellbeing", "training")
+
+@Composable
+private fun EntryTypeGrid(types: Iterable<String>, select: (String) -> Unit) {
+    types.chunked(3).forEach { row ->
+        Row(Modifier.fillMaxWidth()) {
+            row.forEach { AddTile(it, Modifier.weight(1f), select) }
+        }
     }
 }
 
@@ -169,11 +181,7 @@ fun PickKind(cancel: () -> Unit, select: (String) -> Unit) {
                     IconButton(onClick = cancel) { Icon(Icons.Default.Close, "Закрыть") }
                 }
                 Spacer(Modifier.height(8.dp))
-                kinds.keys.chunked(3).forEach { row ->
-                    Row(Modifier.fillMaxWidth()) {
-                        row.forEach { AddTile(it, Modifier.weight(1f), select) }
-                    }
-                }
+                EntryTypeGrid(kinds.keys, select)
             }
         }
     }
@@ -221,6 +229,7 @@ fun Journal(
     history: Boolean,
     day: LocalDate,
     add: (String) -> Unit,
+    chooseType: () -> Unit,
     open: (Entry) -> Unit,
     sync: () -> Unit,
     signIn: () -> Unit,
@@ -327,8 +336,12 @@ fun Journal(
         if (!history) {
             if (p.writable)
                 item {
-                    Row(Modifier.fillMaxWidth()) {
-                        for (kind in kinds.keys.take(4)) AddTile(kind, Modifier.weight(1f), add)
+                    Column(Modifier.fillMaxWidth()) {
+                        Text("Записать", style = MaterialTheme.typography.titleLarge)
+                        EntryTypeGrid(quickEntryTypes, add)
+                        OutlinedButton(onClick = chooseType, modifier = Modifier.fillMaxWidth()) {
+                            Text("Все типы записей")
+                        }
                     }
                 }
             item {

@@ -182,6 +182,7 @@ fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
                                 tab == Tab.HISTORY,
                                 day,
                                 ::start,
+                                { choosing = true },
                                 { selected = it.id },
                                 sync,
                                 login,
