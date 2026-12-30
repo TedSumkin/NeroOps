@@ -93,6 +93,10 @@ test("small screens keep the daily reminder target reachable and return focus to
   await page.clock.install();
   await page.setViewportSize({ width: 320, height: 568 });
   await openDiary(page);
+  await expect(button(page, "Напоминания о лекарствах")).toBeVisible();
+  const first = await page.locator(".quick-action").first().boundingBox();
+  const nav = await page.getByRole("navigation").boundingBox();
+  expect(first!.y + first!.height).toBeLessThanOrEqual(nav!.y);
   await button(page, "Напоминания о лекарствах").click();
   await button(page, "Новое напоминание").click();
   const daily = page.getByRole("checkbox", { name: "Ежедневно" });
