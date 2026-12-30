@@ -3,10 +3,11 @@ export function toLocalDateTimeInput(date = new Date()): string {
   return new Date(date.getTime() - offset * 60_000).toISOString().slice(0, 16);
 }
 
-export function formatDateTime(value: string): string {
+export function formatDateTime(value: string, timeZone?: string): string {
   return new Intl.DateTimeFormat("ru-RU", {
     day: "numeric",
     month: "short",
+    timeZone,
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(value));
@@ -25,6 +26,26 @@ export function formatDay(value: string): string {
 export function dateInput(date: Date): string {
   const offset = date.getTimezoneOffset();
   return new Date(date.getTime() - offset * 60_000).toISOString().slice(0, 10);
+}
+
+export function validDiaryZone(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
+// Reuse the formatter for all entries in the report. Missing zones use the device calendar.
+export function reportCalendar(timeZone?: string) {
+  const formatter = new Intl.DateTimeFormat("en", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+  });
+  return (instant: Date) => {
+    const parts = Object.fromEntries(formatter.formatToParts(instant).map(({ type, value }) => [type, value]));
+    return `${parts.year.padStart(4, "0")}-${parts.month}-${parts.day}`;
+  };
 }
 
 export function localDateKey(value: string): string {
