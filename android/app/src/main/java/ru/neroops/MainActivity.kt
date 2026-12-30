@@ -39,6 +39,7 @@ class NeroApp : Application() {
             if (keys.migrating) files.migrate(pending)
             files.cleanup(pending)
             keys.finish()
+            true // Preserve the Deferred<Boolean> contract of the signed upgrade driver.
         }
     }
 
