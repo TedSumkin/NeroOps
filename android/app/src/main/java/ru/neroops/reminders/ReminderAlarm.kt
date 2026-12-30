@@ -162,6 +162,8 @@ class ReminderAlarm(
     )
 
     private val mutex = Mutex()
+    // Only access under mutex. Room may emit a session after its screen already refreshed.
+    private var noticeSession: String? = null
 
     fun allowed() = device.allowed()
 
@@ -169,16 +171,11 @@ class ReminderAlarm(
         takeIf { it.active && it.secret != null && !it.expired(clock().instant().epochSecond) }
 
     fun monitor(scope: CoroutineScope) = scope.launch {
-        var initial = true
         profiles
             // A 401 can erase the credential without changing the session identifier.
             .map { it?.eligible()?.session }
             .distinctUntilChanged()
-            .collect {
-                if (!initial) device.cancelNotice()
-                initial = false
-                refresh()
-            }
+            .collect { refresh() }
     }
 
     suspend fun refresh() {
@@ -201,10 +198,13 @@ class ReminderAlarm(
                 if (active == null) {
                     device.schedule(null)
                     device.cancelNotice()
+                    noticeSession = null
                     check(expected == null)
                     return@withLock emptyList()
                 }
                 if (expected != null) check(active.session == expected.session)
+                if (noticeSession != null && noticeSession != active.session) device.cancelNotice()
+                noticeSession = active.session
                 val existing = storage.read(active.id)
                 val entries = change?.invoke(existing) ?: existing
                 val local = clock()
