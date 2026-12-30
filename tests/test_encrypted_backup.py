@@ -238,3 +238,51 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         check=True,
     )
     assert (restored / "attachments/proof.pdf").read_bytes() == b"private-attachment-needle"
+
+
+@pytest.mark.parametrize(
+    ("uid", "gid", "groups", "success"),
+    [
+        (10001, 10001, [], True),
+        (0, 0, [0], False),
+        (10001, 0, [], False),
+        (10001, 10001, [0], False),
+        (10002, 10001, [], False),
+    ],
+)
+def test_service_requires_dropped_credentials(tmp_path, keys, uid, gid, groups, success):
+    # Simulate the service process without touching actual user or group credentials.
+    script = f"""
+import os, runpy, sys
+os.getuid = os.geteuid = lambda: {uid}
+os.getgid = os.getegid = lambda: {gid}
+os.getgroups = lambda: {groups}
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    db, out = tmp_path / "db", tmp_path / "out"
+    diary(db).close()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            script,
+            SCRIPT,
+            "--service",
+            "--recipient",
+            keys[1],
+            "--data-dir",
+            db,
+            "--output-dir",
+            out,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if success:
+        assert result.returncode == 0, result.stderr
+        assert Path(result.stdout.strip()).exists()
+    else:
+        assert result.returncode != 0 and "10001" in result.stderr
+        assert not out.exists()

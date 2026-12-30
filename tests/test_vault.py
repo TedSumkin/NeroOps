@@ -238,8 +238,15 @@ def test_mac_unlock_uses_only_admin_key_stdin_and_disallows_weak_permissions(tmp
 
 def test_offsite_backup_unit_has_no_private_key_and_runs_without_root():
     unit = (ROOT / "deploy/neroops-backup.service").read_text()
-    assert "User=10001" in unit and "Group=10001" in unit
-    assert "ExecStartPre=+/usr/local/sbin/neroops-vault check-backup" in unit
+    assert "User=" not in unit and "Group=" not in unit
+    assert "ExecStartPre=/usr/local/sbin/neroops-vault check-backup" in unit
+    assert "NoNewPrivileges=yes" in unit
+    start = [line for line in unit.splitlines() if line.startswith("ExecStart=")]
+    assert len(start) == 1
+    assert start[0].startswith(
+        "ExecStart=/usr/bin/setpriv --reuid 10001 --regid 10001 --clear-groups --no-new-privs "
+        "/opt/neroops-backup/.venv/bin/python -I /opt/neroops-backup/backup.py --service "
+    )
     assert "--recipient /etc/neroops/recipient.txt" in unit and "--identity" not in unit
 
 
@@ -303,5 +310,5 @@ def test_empty_owner_must_not_be_published_during_stage(vault):
 def test_backup_runtime_does_not_traverse_root_only_compose_directory():
     unit = (ROOT / "deploy/neroops-backup.service").read_text()
     assert "WorkingDirectory=/opt/neroops-backup\n" in unit
-    assert "ExecStart=/opt/neroops-backup/.venv/bin/python -I /opt/neroops-backup/backup.py" in unit
+    assert " /opt/neroops-backup/.venv/bin/python -I /opt/neroops-backup/backup.py" in unit
     assert "/opt/neroops/" not in unit
