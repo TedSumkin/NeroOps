@@ -1,0 +1,58 @@
+package ru.neroops
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
+import org.junit.*
+import org.junit.runner.RunWith
+import ru.neroops.data.local.*
+import ru.neroops.data.remote.*
+import ru.neroops.reminders.*
+
+@RunWith(AndroidJUnit4::class)
+class MedicationReminderTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun dueReminderIsPrivateAndOnlyOpensAForm() {
+        Assume.assumeTrue(BuildConfig.SERVER_ADDRESS == STAND_ORIGIN)
+        val app = compose.activity.application as NeroApp
+        val login = freshId()
+        val id = profileKey(STAND_ORIGIN, login, petId)
+        val p = Profile.from(STAND_ORIGIN, login, Vault.seal(id, "synthetic"), diary())
+        val entry = Reminder(freshId(), "Синтетика", "2020-05-01T01:30", false)
+        val storage = ReminderStore(app)
+        try {
+            runBlocking {
+                app.ready.await()
+                storage.write(id, listOf(entry))
+                Assert.assertEquals(listOf(entry), ReminderStore(app).read(id))
+                Assert.assertTrue(storage.read(freshId()).isEmpty())
+                Assert.assertFalse(storage.file(id).readText().contains(entry.name))
+                app.store.activate(p.copy(halted = true), diary())
+            }
+            compose.waitUntil(20000) { compose.onAllNodesWithText("История").fetchSemanticsNodes().isNotEmpty() }
+            val list = compose.onNode(hasScrollToIndexAction())
+            fun tap(label: String) {
+                list.performScrollToNode(hasText(label))
+                compose.onNodeWithText(label).performClick()
+            }
+            tap("Напоминания о лекарствах")
+            compose.waitUntil(20000) { compose.onAllNodesWithText("Записать приём").fetchSemanticsNodes().isNotEmpty() }
+            tap("Записать приём")
+            compose.onNodeWithText("Название препарата *").assertTextContains(entry.name)
+            runBlocking {
+                Assert.assertTrue(app.store.dao.entries(id).isEmpty())
+                Assert.assertNull(storage.read(id).single().handled)
+            }
+        } finally {
+            runBlocking {
+                app.store.dao.pauseAll()
+                Vault.forget(id)
+                storage.file(id).delete()
+                Vault.forget("reminders.$id")
+            }
+        }
+    }
+}
