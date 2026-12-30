@@ -5,6 +5,7 @@ services:
     environment:
       NEROOPS_DATA_DIR: /data
       NEROOPS_TIMEZONE: Europe/Moscow
+      NEROOPS_REQUIRE_IF_MATCH: ${NEROOPS_REQUIRE_IF_MATCH:-false}
     volumes:
       - ./data:/data
     ports:

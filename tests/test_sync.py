@@ -120,6 +120,40 @@ def test_deleted_parent_blocks_attachment_retry(client, body):
     assert upload(client, url, fid, b"data", '"1"').status_code == 410
 
 
+def test_non_uuid_file_id_is_rejected_before_persisting_a_blob(client, body):
+    url = ENTRIES + "/" + body["id"]
+    client.post(ENTRIES, json=body)
+    before = set(get_settings().attachment_dir.iterdir())
+    assert upload(client, url, "invalid-id", b"data", '"1"').status_code == 422
+    assert client.get(url).json()["version"] == 1
+    assert set(get_settings().attachment_dir.iterdir()) == before
+
+
+def test_deletion_journal_survives_application_restart(monkeypatch):
+    config = Settings(data_dir=get_settings().data_dir, require_if_match=True)
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: config)
+    record_id, fid = str(uuid4()), str(uuid4())
+    url = f"{ENTRIES}/{record_id}"
+    with TestClient(app) as first:
+        body = {
+            "id": record_id,
+            "pet_id": first.get(f"{API}/bootstrap").json()["pet"]["id"],
+            "occurred_at": "2026-01-01T12:00:00Z",
+            "type": "note",
+            "note": "restart",
+            "payload": {},
+        }
+        assert first.post(ENTRIES, json=body).status_code == 200
+        assert upload(first, url, fid, b"file", '"1"').status_code == 200
+        assert first.delete(url, headers={"If-Match": '"2"'}).status_code == 204
+        revision = first.get(ENTRIES).json()["revision"]
+    with TestClient(app) as restarted:
+        assert restarted.post(ENTRIES, json=body).status_code == 410
+        assert upload(restarted, url, fid, b"file", '"1"').status_code == 410
+        assert record_id not in restarted.get(f"{ENTRIES}/ids").json()
+        assert restarted.get(ENTRIES).json()["revision"] == revision
+
+
 def test_profile_has_an_independent_version(client, body):
     profile = client.get(f"{API}/bootstrap").json()["pet"]
     version = profile["version"]

@@ -6,7 +6,7 @@ import zipfile
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, BinaryIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import (
@@ -299,7 +299,7 @@ async def create_attachment(
     settings: SettingsDep,
     response: Response,
     file: Annotated[UploadFile, File()],
-    attachment_id: Annotated[str | None, Header(alias="X-Attachment-ID")] = None,
+    attachment_id: Annotated[UUID | None, Header(alias="X-Attachment-ID")] = None,
     if_match: IfMatch = None,
 ) -> Attachment:
     try:
@@ -313,7 +313,7 @@ async def create_attachment(
     try:
         sync.begin(session, write=True)
         pet = get_default_pet(session)
-        fid = attachment_id or str(uuid4())
+        fid = str(attachment_id or uuid4())
         existing = session.get(Attachment, fid)
         mime = file.content_type or "application/octet-stream"
         fingerprint = sync.file_fingerprint(entry_id, sha256, filename, mime)
