@@ -239,13 +239,23 @@ def main():
     mode.add_argument("--restore", type=Path, help="Restore .age to an absent --data-dir")
     mode.add_argument("--migrate", type=Path, help="Validate and encrypt a legacy ZIP")
     mode.add_argument("--rotate", type=Path, help="Re-encrypt .age for a different recipient")
+    parser.add_argument("--service", action="store_true", help="Require the VPS worker credentials")
     parser.add_argument("--data-dir", type=Path, default=Path("./data"))
     parser.add_argument("--output-dir", type=Path, default=Path("./backups"))
     parser.add_argument("--identity", type=Path)
     parser.add_argument("--recipient", type=Path)
     parser.add_argument("--scratch", type=Path, help="Protected staging area for migrate/rotate")
+    args = parser.parse_args()
+    if args.service and (
+        os.getuid() != 10001
+        or os.geteuid() != 10001
+        or os.getgid() != 10001
+        or os.getegid() != 10001
+        or os.getgroups()
+    ):
+        parser.exit(1, "VPS backup requires UID/GID 10001 and no supplementary groups.\n")
     try:
-        print(process(parser.parse_args()))
+        print(process(args))
     except (
         ValueError,
         OSError,

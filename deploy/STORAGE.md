@@ -126,8 +126,8 @@ install -m 0644 neroops-vault.service neroops-backup.service neroops-backup.time
 umask 022
 python3 -m venv /opt/neroops-backup/.venv
 /opt/neroops-backup/.venv/bin/python -m pip install 'pyrage>=1.4,<2'
-env -u HOME setpriv --reuid 10001 --regid 10001 --clear-groups /opt/neroops-backup/.venv/bin/python -I /opt/neroops-backup/backup.py --help
-env -u HOME setpriv --reuid 10001 --regid 10001 --clear-groups test -r /etc/neroops/recipient.txt
+env -u HOME /usr/bin/setpriv --reuid 10001 --regid 10001 --clear-groups --no-new-privs /opt/neroops-backup/.venv/bin/python -I /opt/neroops-backup/backup.py --help
+env -u HOME /usr/bin/setpriv --reuid 10001 --regid 10001 --clear-groups --no-new-privs test -r /etc/neroops/recipient.txt
 systemctl daemon-reload
 cd /opt/neroops
 docker compose -f compose.vps.yaml -f compose.vault.yaml config --quiet
@@ -136,9 +136,14 @@ docker compose -f compose.vps.yaml -f compose.vault.yaml config --quiet
 3. Проверьте доступ UID 10001 к скрипту, окружению Python и открытому ключу.
    Каталог Compose `/opt/neroops` с `.env` остаётся закрытым для UID 10001
    (root, права 0700). В Ubuntu с Python 3.14 нужен пакет venv соответствующей
-   версии. Если пользователь 10001 не записан в passwd, используются числовые
-   User и Group без выдачи доступа к интерактивной оболочке. Проверки выше
-   исключают HOME. Служба получает путь к публичному ключу через `--recipient`,
+   версии. Если UID 10001 отсутствует в passwd, systemd может прервать
+   запуск с ошибкой `217/USER`. Поэтому `ExecStartPre` проверяет том от root,
+   затем `/usr/bin/setpriv` из util-linux задаёт числовые UID и GID 10001
+   и очищает дополнительные группы до запуска Python. Флаг `--service`
+   обязывает скрипт проверить права до чтения данных. При замене старой
+   версии установите одновременно скрипт и службу, выполните
+   `systemctl daemon-reload` и проверьте запуск через systemd.
+   Проверки выше исключают HOME. Служба получает ключ через `--recipient`,
    поэтому каталог пользователя ей не требуется. На Маке запустите
    `python3 scripts/vps-vault.py init`. Утилита создаёт исключительно новый
    файл `/var/lib/neroops-vault/volume.luks`, открывает отображение и проверяет
