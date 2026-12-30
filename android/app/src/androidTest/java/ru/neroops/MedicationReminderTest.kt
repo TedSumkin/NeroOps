@@ -8,6 +8,7 @@ import org.junit.*
 import org.junit.runner.RunWith
 import ru.neroops.data.local.*
 import ru.neroops.data.remote.*
+import ru.neroops.data.sync.SyncWork
 import ru.neroops.reminders.*
 
 @RunWith(AndroidJUnit4::class)
@@ -50,9 +51,35 @@ class MedicationReminderTest {
                 Assert.assertTrue(app.store.dao.entries(id).isEmpty())
                 Assert.assertNull(storage.read(id).single().handled)
             }
+            compose.onNodeWithText("Доза *").performTextInput("1")
+            compose.onNodeWithText("мг").performScrollTo().performClick()
+            compose.activityRule.scenario.recreate()
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithText("Сохранить запись").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Название препарата *").assertTextContains(entry.name)
+            compose.onNodeWithText("Сохранить запись").performScrollTo().performClick()
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithText("История").fetchSemanticsNodes().isNotEmpty()
+            }
+            runBlocking {
+                Assert.assertEquals("medication", app.store.dao.entries(id).single().entry().type)
+                Assert.assertEquals("2020-05-01", storage.read(id).single().handled)
+            }
+            compose.onNode(hasScrollToIndexAction())
+                .performScrollToNode(hasText("Напоминания о лекарствах"))
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithText("Завершено").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Записать приём").assertDoesNotExist()
         } finally {
             runBlocking {
+                SyncWork.pause(app, id)
                 app.store.dao.pauseAll()
+                for (row in app.store.dao.entries(id)) {
+                    app.store.dao.removeGroup(id, row.id)
+                    app.store.dao.removeEntry(id, row.id)
+                }
                 Vault.forget(id)
                 storage.file(id).delete()
                 Vault.forget("reminders.$id")
