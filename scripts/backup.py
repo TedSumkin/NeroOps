@@ -23,7 +23,6 @@ from pyrage import x25519
 
 DIARY = "neroops.sqlite3"
 ACCOUNTS = "accounts.sqlite3"
-KEY_DIR = Path.home() / ".config/neroops/backup"
 
 
 def require(condition, message):
@@ -193,6 +192,12 @@ def publish(stream, output: Path, recipient: Path) -> Path:
 
 
 def process(args):
+    # Numeric service users can have neither HOME nor a passwd record.
+    # Resolve only defaults needed for the selected operation.
+    if args.identity is None and (args.init_key or args.restore or args.rotate):
+        args.identity = Path.home() / ".config/neroops/backup/owner.key"
+    if args.recipient is None and not args.restore:
+        args.recipient = Path.home() / ".config/neroops/backup/recipient.txt"
     data = args.data_dir.absolute()
     if args.init_key:
         init_key(args.identity, args.recipient)
@@ -236,14 +241,15 @@ def main():
     mode.add_argument("--rotate", type=Path, help="Re-encrypt .age for a different recipient")
     parser.add_argument("--data-dir", type=Path, default=Path("./data"))
     parser.add_argument("--output-dir", type=Path, default=Path("./backups"))
-    parser.add_argument("--identity", type=Path, default=KEY_DIR / "owner.key")
-    parser.add_argument("--recipient", type=Path, default=KEY_DIR / "recipient.txt")
+    parser.add_argument("--identity", type=Path)
+    parser.add_argument("--recipient", type=Path)
     parser.add_argument("--scratch", type=Path, help="Protected staging area for migrate/rotate")
     try:
         print(process(parser.parse_args()))
     except (
         ValueError,
         OSError,
+        RuntimeError,
         sqlite3.Error,
         zipfile.BadZipFile,
         pyrage.DecryptError,
