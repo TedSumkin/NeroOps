@@ -115,6 +115,11 @@ class UpgradeTest {
         val file = requireNotNull(store.dao.file(profile.id, fid))
         assertEquals(sha, file.sha)
         assertTrue(app.files.checked(file).isFile)
+        assertFalse(app.files.checked(file).readBytes().decodeToString().contains("test attachment"))
+        val db = app.getDatabasePath("neroops.db")
+        assertTrue(db.isFile)
+        assertFalse(db.readBytes().decodeToString().startsWith("SQLite format 3"))
+        assertFalse(db.readBytes().decodeToString().contains("Обновление A → B"))
         assertTrue(standPassword() == Vault.open(profile.id, checkNotNull(profile.secret)))
     }
 

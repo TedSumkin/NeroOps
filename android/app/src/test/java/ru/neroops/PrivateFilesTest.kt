@@ -9,6 +9,29 @@ import ru.neroops.data.remote.profileKey
 
 class PrivateFilesTest {
     @Test
+    fun queuedAttachmentsAreNeverWrittenAsPlaintextOrInterchangeable() {
+        val root = Files.createTempDirectory("nero-sealed").toFile()
+        val vault = PrivateFiles(root)
+        val p = profileKey("https://host:8443", "dog", freshId())
+        val parent = freshId()
+        try {
+            val bytes = "%PDF-1.7 private test".encodeToByteArray()
+            fun add() = vault.copy(p, parent, "one.pdf", "application/pdf", bytes.inputStream())
+            val a = add()
+            val b = add()
+            val raw = root.resolve(p).resolve(a.id)
+            val other = root.resolve(p).resolve(b.id)
+            assertFalse(bytes.contentEquals(raw.readBytes()))
+            assertFalse(raw.readBytes().contentEquals(other.readBytes()))
+            raw.writeBytes(other.readBytes())
+            assertThrows(Exception::class.java) { vault.checked(a) }
+            assertTrue(raw.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun streamsTheActualBytesAndCleansInterruptedCopiesAndOrphans() {
         val root = Files.createTempDirectory("nero-files").toFile()
         val vault = PrivateFiles(root)
