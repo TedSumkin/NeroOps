@@ -14,23 +14,44 @@ import ru.neroops.data.remote.*
 
 internal val petId = "d7ac0712-1623-46af-a563-59be91a6d740"
 internal val profileId = profileKey("https://127.0.0.1:18443", "tester", petId)
-internal fun diary() = Bootstrap(
-    Pet(petId, "Неро", version = 1), emptyList(), emptyList(),
-    revision = 0, capabilities = Capabilities(true, true)
-)
-internal fun note(message: String = "Из очереди") = Entry(
-    UUID.randomUUID().toString(), petId, "note", "2026-12-29T21:30:00Z", message
-)
+
+internal fun diary() =
+    Bootstrap(
+        Pet(petId, "Неро", version = 1),
+        emptyList(),
+        emptyList(),
+        revision = 0,
+        capabilities = Capabilities(true, true),
+    )
+
+internal fun note(message: String = "Из очереди") =
+    Entry(
+        UUID.randomUUID().toString(),
+        petId,
+        "note",
+        "2026-12-29T21:30:00Z",
+        message,
+    )
 
 @RunWith(AndroidJUnit4::class)
 class StorageTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
-    @Test fun queueAndFilesSurviveDatabaseReopenAndAreProfileScoped() = runBlocking {
+    @Test
+    fun queueAndFilesSurviveDatabaseReopenAndAreProfileScoped() = runBlocking {
         val database = "test-${UUID.randomUUID()}.db"
         fun open() = Room.databaseBuilder(context, DiaryDb::class.java, database).build()
         val item = note()
-        val local = PendingFile(profileId, UUID.randomUUID().toString(), item.id, "img.png", "image/png", 2, "a".repeat(64))
+        val local =
+            PendingFile(
+                profileId,
+                UUID.randomUUID().toString(),
+                item.id,
+                "img.png",
+                "image/png",
+                2,
+                "a".repeat(64),
+            )
         val profile = Profile.from("https://127.0.0.1:18443", "tester", "cipher", diary())
         val other = Profile.from("https://127.0.0.1:18443", "other", "different", diary())
         val first = open()
@@ -45,7 +66,9 @@ class StorageTest {
             assertTrue(first.dao().operations(other.id).isEmpty())
             assertNull(first.dao().row(other.id, item.id))
             assertNull(first.dao().file(other.id, local.id))
-        } finally { first.close() }
+        } finally {
+            first.close()
+        }
         val second = open()
         try {
             assertEquals(other.id, second.dao().active()?.id)
@@ -63,11 +86,15 @@ class StorageTest {
             assertNull(remaining.afterId)
             assertEquals(1L, remaining.baseVersion)
             assertEquals(1L, second.dao().row(profileId, item.id)!!.entry().version)
-        } finally { second.close(); context.deleteDatabase(database) }
+        } finally {
+            second.close()
+            context.deleteDatabase(database)
+        }
         Unit
     }
 
-    @Test fun keystoreSealsIndependentPasswordsAndLosingOneKeyPreservesOther() {
+    @Test
+    fun keystoreSealsIndependentPasswordsAndLosingOneKeyPreservesOther() {
         val keyA = UUID.randomUUID().toString()
         val keyB = UUID.randomUUID().toString()
         try {

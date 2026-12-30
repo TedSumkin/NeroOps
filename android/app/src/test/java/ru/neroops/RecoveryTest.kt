@@ -20,17 +20,21 @@ class RecoveryTest {
         val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val server = HandshakeCertificates.Builder().heldCertificate(cert).build()
         val ca = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
-        val http = OkHttpClient.Builder().sslSocketFactory(ca.sslSocketFactory(), ca.trustManager).build()
+        val http =
+            OkHttpClient.Builder().sslSocketFactory(ca.sslSocketFactory(), ca.trustManager).build()
         MockWebServer().use { mock ->
             mock.useHttps(server.sslSocketFactory(), false)
             block(mock, service(mock.url("/").toString(), "tester", "synthetic", http))
         }
     }
 
-    private fun entry(item: Entry = original) = MockResponse()
-        .addHeader("Content-Type", "application/json").setBody(wire.encodeToString(item))
+    private fun entry(item: Entry = original) =
+        MockResponse()
+            .addHeader("Content-Type", "application/json")
+            .setBody(wire.encodeToString(item))
 
-    @Test fun lostPostResponseIsRecoveredWithoutSecondPost() = scenario { server, api ->
+    @Test
+    fun lostPostResponseIsRecoveredWithoutSecondPost() = scenario { server, api ->
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
         server.enqueue(entry())
         val first = runCatching { deliver(api, op, null) }.exceptionOrNull()
@@ -44,16 +48,20 @@ class RecoveryTest {
         assertEquals("GET", server.takeRequest().method)
     }
 
-    @Test fun missingAfterInterruptedCreateHonoursServerTombstone() = scenario { server, api ->
+    @Test
+    fun missingAfterInterruptedCreateHonoursServerTombstone() = scenario { server, api ->
         server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(410))
-        val problem = runCatching { deliver(api, op.copy(uncertain = true), null) }.exceptionOrNull()
+        val problem = runCatching {
+            deliver(api, op.copy(uncertain = true), null)
+        }.exceptionOrNull()
         assertEquals(410, (problem as ApiProblem).code)
         assertEquals("GET", server.takeRequest().method)
         assertEquals("POST", server.takeRequest().method)
     }
 
-    @Test fun interruptedEditAndDeleteAreCheckedBeforeReplay() = scenario { server, api ->
+    @Test
+    fun interruptedEditAndDeleteAreCheckedBeforeReplay() = scenario { server, api ->
         val edit = op.copy(kind = Change.EDIT, uncertain = true, baseVersion = 1)
         server.enqueue(entry(original.copy(version = 2)))
         assertEquals(2L, deliver(api, edit, null).entry!!.version)
@@ -65,9 +73,12 @@ class RecoveryTest {
         repeat(3) { assertEquals("GET", server.takeRequest().method) }
     }
 
-    @Test fun staleEditKeepsServerVersionAndUsesOriginalIfMatch() = scenario { server, api ->
+    @Test
+    fun staleEditKeepsServerVersionAndUsesOriginalIfMatch() = scenario { server, api ->
         server.enqueue(MockResponse().setResponseCode(412))
-        val problem = runCatching { deliver(api, op.copy(kind = Change.EDIT, baseVersion = 2), null) }.exceptionOrNull()
+        val problem = runCatching {
+            deliver(api, op.copy(kind = Change.EDIT, baseVersion = 2), null)
+        }.exceptionOrNull()
         assertEquals(412, (problem as ApiProblem).code)
         assertEquals("\"2\"", server.takeRequest().getHeader("If-Match"))
     }

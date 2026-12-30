@@ -31,7 +31,8 @@ private enum class Tab(val title: String, val icon: ImageVector) {
     PROFILE("Профиль", Icons.Default.Person),
 }
 
-@Composable fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
+@Composable
+fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
     var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var choosing by rememberSaveable { mutableStateOf(false) }
@@ -44,14 +45,21 @@ private enum class Tab(val title: String, val icon: ImageVector) {
     val entry = state.entries.find { it.id == selected }
     val scope = rememberCoroutineScope()
     val messages = remember { SnackbarHostState() }
-    val day by produceState(LocalDate.now(ZoneId.of(p.zone)), p.zone) {
-        while (true) { value = LocalDate.now(ZoneId.of(p.zone)); delay(30_000) }
-    }
+    val day by
+        produceState(LocalDate.now(ZoneId.of(p.zone)), p.zone) {
+            while (true) {
+                value = LocalDate.now(ZoneId.of(p.zone))
+                delay(30_000)
+            }
+        }
     val login = { model.login.value = LoginState(show = true) }
     val sync: () -> Unit = {
         scope.launch {
-            try { model.retry(p) }
-            catch (e: Exception) { messages.showSnackbar(uiError(e)) }
+            try {
+                model.retry(p)
+            } catch (e: Exception) {
+                messages.showSnackbar(uiError(e))
+            }
         }
     }
     fun start(type: String) {
@@ -61,7 +69,8 @@ private enum class Tab(val title: String, val icon: ImageVector) {
         editType = type
     }
     fun revert() {
-        if (petSnapshot != null) petSnapshot = null else if (selected != null) selected = null else tab = Tab.TODAY
+        if (petSnapshot != null) petSnapshot = null
+        else if (selected != null) selected = null else tab = Tab.TODAY
     }
     BackHandler(enabled = selected != null || tab != Tab.TODAY || petSnapshot != null) { revert() }
     if (choosing) PickKind({ choosing = false }, ::start)
@@ -70,78 +79,151 @@ private enum class Tab(val title: String, val icon: ImageVector) {
         snackbarHost = { SnackbarHost(messages) },
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            if (root) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                Tab.entries.forEach { item ->
-                    if (item == Tab.REPORTS && p.writable) {
-                        FilledIconButton(onClick = { choosing = true }, modifier = Modifier.size(52.dp),
-                            shape = MaterialTheme.shapes.medium) {
-                            Icon(Icons.Default.Add, "Добавить запись", Modifier.size(30.dp))
+            if (root)
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    Tab.entries.forEach { item ->
+                        if (item == Tab.REPORTS && p.writable) {
+                            FilledIconButton(
+                                onClick = { choosing = true },
+                                modifier = Modifier.size(52.dp),
+                                shape = MaterialTheme.shapes.medium,
+                            ) {
+                                Icon(Icons.Default.Add, "Добавить запись", Modifier.size(30.dp))
+                            }
                         }
+                        NavigationBarItem(
+                            selected = tab == item,
+                            onClick = {
+                                selected = null
+                                tab = item
+                            },
+                            label = {
+                                Text(
+                                    item.title,
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                            icon = { Icon(item.icon, null) },
+                            colors =
+                                NavigationBarItemDefaults.colors(
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedIconColor =
+                                        MaterialTheme.colorScheme.onPrimaryContainer,
+                                ),
+                        )
                     }
-                    NavigationBarItem(
-                        selected = tab == item, onClick = { selected = null; tab = item },
-                        label = { Text(item.title, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
-                        icon = { Icon(item.icon, null) },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                    )
                 }
-            }
-        }
+        },
     ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets),
-            contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets),
+            contentAlignment = Alignment.TopCenter,
+        ) {
             Box(Modifier.widthIn(max = 690.dp).fillMaxSize()) {
                 when {
-                    editType != null -> EditEntry(p, model, checkNotNull(editType),
-                        original?.let { wire.decodeFromString<Entry>(it) },
-                        dismiss = { editType = null },
-                        saved = { editType = null; correction = null },
-                        correcting = op,
-                    )
-                    petSnapshot != null -> EditPet(p, model, wire.decodeFromString(checkNotNull(petSnapshot)),
-                        p.pet(), op) { petSnapshot = null; correction = null }
-                    entry != null -> Detail(p, state, entry, model, { selected = null }, { request ->
-                        correction = request?.id
-                        original = wire.encodeToString(entry)
-                        editType = entry.type
-                    }, login)
-                    tab == Tab.PROFILE -> ProfileScreen(p, state, model, sync, login,
-                        edit = { request ->
-                            correction = request?.id
-                            petSnapshot = request?.remote ?: p.petJson
-                        }, open = { selected = it })
+                    editType != null ->
+                        EditEntry(
+                            p,
+                            model,
+                            checkNotNull(editType),
+                            original?.let { wire.decodeFromString<Entry>(it) },
+                            dismiss = { editType = null },
+                            saved = {
+                                editType = null
+                                correction = null
+                            },
+                            correcting = op,
+                        )
+                    petSnapshot != null ->
+                        EditPet(
+                            p,
+                            model,
+                            wire.decodeFromString(checkNotNull(petSnapshot)),
+                            p.pet(),
+                            op,
+                        ) {
+                            petSnapshot = null
+                            correction = null
+                        }
+                    entry != null ->
+                        Detail(
+                            p,
+                            state,
+                            entry,
+                            model,
+                            { selected = null },
+                            { request ->
+                                correction = request?.id
+                                original = wire.encodeToString(entry)
+                                editType = entry.type
+                            },
+                            login,
+                        )
+                    tab == Tab.PROFILE ->
+                        ProfileScreen(
+                            p,
+                            state,
+                            model,
+                            sync,
+                            login,
+                            edit = { request ->
+                                correction = request?.id
+                                petSnapshot = request?.remote ?: p.petJson
+                            },
+                            open = { selected = it },
+                        )
                     tab == Tab.REPORTS -> ReportsScreen(p, state, day, model)
-                    else -> tabStates.SaveableStateProvider(tab.name) {
-                        Journal(state, p, tab == Tab.HISTORY, day, ::start, { selected = it.id }, sync, login)
-                    }
+                    else ->
+                        tabStates.SaveableStateProvider(tab.name) {
+                            Journal(
+                                state,
+                                p,
+                                tab == Tab.HISTORY,
+                                day,
+                                ::start,
+                                { selected = it.id },
+                                sync,
+                                login,
+                            )
+                        }
                 }
             }
         }
     }
 }
 
-@Composable private fun ProfileScreen(
-    p: Profile, state: DiaryState, model: DiaryViewModel, sync: () -> Unit, login: () -> Unit,
-    edit: (Operation?) -> Unit, open: (String) -> Unit,
+@Composable
+private fun ProfileScreen(
+    p: Profile,
+    state: DiaryState,
+    model: DiaryViewModel,
+    sync: () -> Unit,
+    login: () -> Unit,
+    edit: (Operation?) -> Unit,
+    open: (String) -> Unit,
 ) {
     val petOp = state.operations.firstOrNull { it.target == PET_TARGET }
     val scope = rememberCoroutineScope()
     var accept by remember { mutableStateOf(false) }
     var signingOut by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    if (signingOut) ConfirmDialog(
-        "Выйти из дневника?",
-        "Пароль этого профиля будет удалён с телефона. Записи и очередь останутся. Для отправки войдите в тот же дневник.",
-        "Выйти", { signingOut = false },
+    if (signingOut)
+        ConfirmDialog(
+            "Выйти из дневника?",
+            "Пароль этого профиля будет удалён с телефона. Записи и очередь останутся. Для отправки войдите в тот же дневник.",
+            "Выйти",
+            { signingOut = false },
+        ) {
+            signingOut = false
+            model.signOut(p)
+        }
+    Column(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 17.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        signingOut = false
-        model.signOut(p)
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 17.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ScreenTitle("Профиль")
         SheetCard {
             PetFields(p.pet())
@@ -161,13 +243,22 @@ private enum class Tab(val title: String, val icon: ImageVector) {
                         TextButton(onClick = { accept = true }) { Text("Принять с сервера") }
                     }
                     if (error != null) FailureText(error!!)
-                    if (accept) ConfirmDialog("Принять профиль с сервера?",
-                        "Изменения на телефоне будут отменены.", "Принять", { accept = false }) {
-                        accept = false
-                        scope.launch {
-                            try { model.acceptPet(p, petOp) } catch (e: Exception) { error = uiError(e) }
+                    if (accept)
+                        ConfirmDialog(
+                            "Принять профиль с сервера?",
+                            "Изменения на телефоне будут отменены.",
+                            "Принять",
+                            { accept = false },
+                        ) {
+                            accept = false
+                            scope.launch {
+                                try {
+                                    model.acceptPet(p, petOp)
+                                } catch (e: Exception) {
+                                    error = uiError(e)
+                                }
+                            }
                         }
-                    }
                 }
             }
         }
@@ -176,17 +267,23 @@ private enum class Tab(val title: String, val icon: ImageVector) {
             Text(p.address)
             Hint("${p.login} · ${p.zone}")
             SyncNotice(p, state, sync, login)
-            p.lastFull?.let { Hint("Последняя сверка · ${p.local(it).format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))}") }
+            p.lastFull?.let {
+                Hint(
+                    "Последняя сверка · ${p.local(it).format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))}"
+                )
+            }
             if (state.pending > 0) {
                 Text("Ожидают отправки · ${state.pending}", fontWeight = FontWeight.SemiBold)
-                for (op in state.operations.filter { it.afterId == null && it.target != PET_TARGET }) {
+                for (op in
+                    state.operations.filter { it.afterId == null && it.target != PET_TARGET }) {
                     val item = state.entries.find { it.id == op.target } ?: continue
                     TextButton(onClick = { open(op.target) }) {
                         Text("${item.title()} · ${op.status()}", maxLines = 2)
                     }
                 }
             }
-            if (state.others > 0) Hint("В других профилях осталось неотправленных событий — ${state.others}")
+            if (state.others > 0)
+                Hint("В других профилях осталось неотправленных событий — ${state.others}")
             OutlinedButton(onClick = login) { Text("Войти или сменить профиль") }
             TextButton(onClick = { signingOut = true }) { Text("Выйти на этом устройстве") }
         }

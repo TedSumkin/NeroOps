@@ -12,17 +12,24 @@ import ru.neroops.data.local.DiaryDb
 
 @RunWith(AndroidJUnit4::class)
 class MigrationTest {
-    @get:Rule val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), DiaryDb::class.java)
+    @get:Rule
+    val helper =
+        MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), DiaryDb::class.java)
 
-    @Test fun reportCacheIsAdditiveAndKeepsInFlightAndDependentOperations() {
+    @Test
+    fun reportCacheIsAdditiveAndKeepsInFlightAndDependentOperations() {
         val name = "migration-${UUID.randomUUID()}"
         helper.createDatabase(name, 1).apply {
-            execSQL("""INSERT INTO operations
+            execSQL(
+                """INSERT INTO operations
                 (profile,target,kind,body,id,baseVersion,createdAt,phase,attempts,retryAt,uncertain)
-                VALUES('owner','entry','CREATE','original','parent',0,100,'SENDING',1,0,1)""")
-            execSQL("""INSERT INTO operations
+                VALUES('owner','entry','CREATE','original','parent',0,100,'SENDING',1,0,1)"""
+            )
+            execSQL(
+                """INSERT INTO operations
                 (profile,target,kind,body,id,baseVersion,createdAt,phase,attempts,retryAt,uncertain,afterId,fileId)
-                VALUES('owner','entry','UPLOAD','','child',0,101,'PENDING',0,0,0,'parent','file')""")
+                VALUES('owner','entry','UPLOAD','','child',0,101,'PENDING',0,0,0,'parent','file')"""
+            )
             close()
         }
         helper.runMigrationsAndValidate(name, 2, true, DiaryDb.REPORT_CACHE).apply {
@@ -35,10 +42,14 @@ class MigrationTest {
                 assertEquals("parent", it.getString(2))
             }
             query("SELECT * FROM reports").use { assertEquals(0, it.count) }
-            execSQL("""INSERT INTO profiles
+            execSQL(
+                """INSERT INTO profiles
                 (id,address,login,petId,petJson,catalog,zone,writable,session,active,halted,attempts,retryAt)
-                VALUES('owner','https://host','test','pet','{}','[]','UTC',1,'session',1,0,2,456)""")
-            execSQL("""INSERT INTO reports(profile,period,loadedAt,summary) VALUES('owner','day',123,'{}')""")
+                VALUES('owner','https://host','test','pet','{}','[]','UTC',1,'session',1,0,2,456)"""
+            )
+            execSQL(
+                """INSERT INTO reports(profile,period,loadedAt,summary) VALUES('owner','day',123,'{}')"""
+            )
             close()
         }
         helper.runMigrationsAndValidate(name, 3, true, DiaryDb.RATE_LIMIT).apply {

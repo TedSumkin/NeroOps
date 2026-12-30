@@ -15,10 +15,13 @@ class DiaryUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     private fun waitFor(text: String) {
-        compose.waitUntil(20_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(20_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
-    @Test fun signOutErasesAccessButKeepsTheOfflineQueue() {
+    @Test
+    fun signOutErasesAccessButKeepsTheOfflineQueue() {
         val app = compose.activity.application as NeroApp
         val store = app.store
         val item = note()
@@ -55,7 +58,8 @@ class DiaryUiTest {
         }
     }
 
-    @Test fun logsInAndCreatesAnEntryThroughNativeScreens() {
+    @Test
+    fun logsInAndCreatesAnEntryThroughNativeScreens() {
         val password = standPassword()
         val app = compose.activity.application as NeroApp
         val api = service(STAND_ORIGIN, "tester", password)
@@ -81,7 +85,10 @@ class DiaryUiTest {
             waitFor("История")
             compose.onNode(hasSetTextAction()).assertTextContains(title)
             runBlocking {
-                val rows = api.page().checkedBody().items.filter { it.payload["title"].toString() == "\"$title\"" }
+                val rows =
+                    api.page().checkedBody().items.filter {
+                        it.payload["title"].toString() == "\"$title\""
+                    }
                 Assert.assertEquals(1, rows.size)
                 val remote = rows.single()
                 api.remove(remote.id, "\"${remote.version}\"").checkStatus()

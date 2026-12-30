@@ -27,6 +27,7 @@ fun InputStream.digestTo(output: OutputStream, max: Long): Pair<Long, String> {
 
 object Discard : OutputStream() {
     override fun write(b: Int) = Unit
+
     override fun write(b: ByteArray, off: Int, len: Int) = Unit
 }
 
@@ -36,39 +37,54 @@ class PrivateFiles(private val root: File) {
         return File(File(root, profile), requireUuid(id))
     }
 
-    fun copy(p: String, parent: String, name: String, mime: String, input: InputStream): PendingFile =
-        input.use { source ->
-            requireUuid(parent)
-            require(mime in acceptedTypes) { "Подходят JPEG, PNG, WebP, HEIC и PDF" }
-            val id = freshId()
-            val final = path(p, id)
-            val folder = checkNotNull(final.parentFile)
-            if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot save attachment")
-            val temp = File(folder, "$id.part")
-            try {
-                val (size, sha) = FileOutputStream(temp).use { out ->
+    fun copy(
+        p: String,
+        parent: String,
+        name: String,
+        mime: String,
+        input: InputStream,
+    ): PendingFile = input.use { source ->
+        requireUuid(parent)
+        require(mime in acceptedTypes) { "Подходят JPEG, PNG, WebP, HEIC и PDF" }
+        val id = freshId()
+        val final = path(p, id)
+        val folder = checkNotNull(final.parentFile)
+        if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot save attachment")
+        val temp = File(folder, "$id.part")
+        try {
+            val (size, sha) =
+                FileOutputStream(temp).use { out ->
                     source.digestTo(out, MAX_BYTES).also { out.fd.sync() }
                 }
-                require(size > 0) { "Выбран пустой файл" }
-                val filename = name.substringAfterLast('/').replace(Regex("[\\p{Cntrl}\"\\\\]"), "_")
-                    .take(200).ifBlank { "attachment" }
-                Files.move(temp.toPath(), final.toPath(), StandardCopyOption.ATOMIC_MOVE)
-                PendingFile(p, id, parent, filename, mime, size, sha)
-            } finally {
-                temp.delete()
-            }
+            require(size > 0) { "Выбран пустой файл" }
+            val filename =
+                name
+                    .substringAfterLast('/')
+                    .replace(Regex("[\\p{Cntrl}\"\\\\]"), "_")
+                    .take(200)
+                    .ifBlank { "attachment" }
+            Files.move(temp.toPath(), final.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            PendingFile(p, id, parent, filename, mime, size, sha)
+        } finally {
+            temp.delete()
         }
+    }
 
     fun checked(file: PendingFile): File {
         val path = path(file.profile, file.id)
-        require(path.isFile && path.length() == file.size &&
-            path.inputStream().use { it.digestTo(Discard, MAX_BYTES).second } == file.sha) {
+        require(
+            path.isFile &&
+                path.length() == file.size &&
+                path.inputStream().use { it.digestTo(Discard, MAX_BYTES).second } == file.sha
+        ) {
             "Локальный файл изменился или недоступен. Выберите его снова."
         }
         return path
     }
 
-    fun delete(file: PendingFile) { path(file.profile, file.id).delete() }
+    fun delete(file: PendingFile) {
+        path(file.profile, file.id).delete()
+    }
 
     /** Run once at process startup, before accepting a file picker result. */
     fun cleanup(pending: List<PendingFile>) {

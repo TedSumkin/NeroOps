@@ -17,7 +17,8 @@ val wire = Json {
 // The API, PWA, CSV export and weight series can use either representation.
 fun eventInstant(raw: String): Instant = OffsetDateTime.parse(raw).toInstant()
 
-@Serializable data class Pet(
+@Serializable
+data class Pet(
     val id: String,
     val name: String,
     val species: String = "dog",
@@ -28,14 +29,16 @@ fun eventInstant(raw: String): Instant = OffsetDateTime.parse(raw).toInstant()
     fun changes() = PetChanges(name, species, breed, birth_date)
 }
 
-@Serializable data class PetChanges(
+@Serializable
+data class PetChanges(
     val name: String,
     val species: String,
     val breed: String?,
     val birth_date: String?,
 )
 
-@Serializable data class Attachment(
+@Serializable
+data class Attachment(
     val id: String,
     val filename: String,
     val mime_type: String,
@@ -43,7 +46,8 @@ fun eventInstant(raw: String): Instant = OffsetDateTime.parse(raw).toInstant()
     val sha256: String,
 )
 
-@Serializable data class Entry(
+@Serializable
+data class Entry(
     val id: String,
     val pet_id: String,
     val type: String,
@@ -53,9 +57,11 @@ fun eventInstant(raw: String): Instant = OffsetDateTime.parse(raw).toInstant()
     val version: Long = 0,
     val attachments: List<Attachment> = emptyList(),
 ) {
-    val instant: Instant get() = eventInstant(occurred_at)
+    val instant: Instant
+        get() = eventInstant(occurred_at)
 
     fun creation() = EntryCreate(id, pet_id, type, occurred_at, note, payload)
+
     fun changes() = EntryChanges(occurred_at, note, payload)
 
     fun checked(petId: String): Entry = apply {
@@ -70,7 +76,8 @@ fun eventInstant(raw: String): Instant = OffsetDateTime.parse(raw).toInstant()
     }
 }
 
-@Serializable data class EntryCreate(
+@Serializable
+data class EntryCreate(
     val id: String,
     val pet_id: String,
     val type: String,
@@ -79,21 +86,25 @@ fun eventInstant(raw: String): Instant = OffsetDateTime.parse(raw).toInstant()
     val payload: JsonObject,
 )
 
-@Serializable data class EntryChanges(
+@Serializable
+data class EntryChanges(
     val occurred_at: String,
     val note: String?,
     val payload: JsonObject,
 )
 
-@Serializable data class Capabilities(
+@Serializable
+data class Capabilities(
     val safe_retries: Boolean = false,
     val require_if_match: Boolean = false,
 )
 
 @Serializable data class CatalogItem(val value: String, val label: String)
+
 @Serializable data class Health(val status: String)
 
-@Serializable data class Bootstrap(
+@Serializable
+data class Bootstrap(
     val pet: Pet,
     val entry_types: List<CatalogItem>,
     val recent_entries: List<Entry>,
@@ -101,8 +112,12 @@ fun eventInstant(raw: String): Instant = OffsetDateTime.parse(raw).toInstant()
     val revision: Long? = null,
     val capabilities: Capabilities? = null,
 ) {
-    val writable: Boolean get() = capabilities?.safe_retries == true &&
-        capabilities.require_if_match && revision != null && pet.version > 0
+    val writable: Boolean
+        get() =
+            capabilities?.safe_retries == true &&
+                capabilities.require_if_match &&
+                revision != null &&
+                pet.version > 0
 
     fun checked(): Bootstrap = apply {
         requireUuid(pet.id)
@@ -112,7 +127,8 @@ fun eventInstant(raw: String): Instant = OffsetDateTime.parse(raw).toInstant()
     }
 }
 
-@Serializable data class Page(
+@Serializable
+data class Page(
     val items: List<Entry>,
     val total: Int,
     val limit: Int,
@@ -126,8 +142,11 @@ fun requireUuid(value: String): String {
 }
 
 @Serializable data class DailyCount(val date: String, val count: Int)
+
 @Serializable data class Weight(val occurred_at: String, val weight_kg: Double)
-@Serializable data class Summary(
+
+@Serializable
+data class Summary(
     val from_date: String,
     val to_date: String,
     val total_entries: Int,
@@ -138,7 +157,8 @@ fun requireUuid(value: String): String {
     val daily_counts: List<DailyCount>,
 )
 
-@Serializable data class Metrics(
+@Serializable
+data class Metrics(
     val from_date: String,
     val to_date: String,
     val period_days: Int,
@@ -149,20 +169,25 @@ fun requireUuid(value: String): String {
     val average_scores: Map<String, Double>,
 )
 
-@Serializable data class Delta(
+@Serializable
+data class Delta(
     val current: Double,
     val previous: Double,
     val absolute: Double,
     val relative: Double?,
 )
-@Serializable data class Comparison(
+
+@Serializable
+data class Comparison(
     val current: Metrics,
     val previous: Metrics,
     val symptom_free_day_share: Delta,
     val symptom_episodes_per_7_days: Delta,
     val average_scores: Map<String, Delta>,
 )
-@Serializable data class Association(
+
+@Serializable
+data class Association(
     val food: String,
     val feeding_count: Int,
     val feedings_followed_by_symptom: Int,
@@ -170,7 +195,9 @@ fun requireUuid(value: String): String {
     val symptom_counts: Map<String, Int>,
     val median_latency_hours: Double? = null,
 )
-@Serializable data class Report(
+
+@Serializable
+data class Report(
     val comparison: Comparison,
     val food_associations: List<Association>,
 )

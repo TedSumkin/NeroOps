@@ -13,10 +13,20 @@ class ExportTest {
     private val sample = wire.decodeFromString<Bootstrap>(sampleJson())
     private val digest = MessageDigest.getInstance("SHA-256").digest("1".toByteArray()).hex()
     private val attachment = Attachment(freshId(), "same.png", "image/png", 1, digest)
-    private val row = sample.recent_entries.last().copy(note = "Строка, 1\n\"цитата\"",
-        attachments = listOf(attachment, attachment.copy(id = freshId())))
+    private val row =
+        sample.recent_entries
+            .last()
+            .copy(
+                note = "Строка, 1\n\"цитата\"",
+                attachments = listOf(attachment, attachment.copy(id = freshId())),
+            )
 
-    private fun zip(file: File, last: String? = "1", csvId: String = row.id, extra: Boolean = false) {
+    private fun zip(
+        file: File,
+        last: String? = "1",
+        csvId: String = row.id,
+        extra: Boolean = false,
+    ) {
         ZipOutputStream(file.outputStream()).use { out ->
             fun add(name: String, text: String) {
                 out.putNextEntry(ZipEntry(name))
@@ -25,15 +35,19 @@ class ExportTest {
             }
             add("pet.json", wire.encodeToString(sample.pet))
             add("entries.json", wire.encodeToString(listOf(row)))
-            add("entries.csv", "id,type,occurred_at,note,payload\r\n" +
-                "$csvId,note,${row.occurred_at},\"Строка, 1\n\"\"цитата\"\"\",\"{\"\"title\"\":null}\"\r\n")
+            add(
+                "entries.csv",
+                "id,type,occurred_at,note,payload\r\n" +
+                    "$csvId,note,${row.occurred_at},\"Строка, 1\n\"\"цитата\"\"\",\"{\"\"title\"\":null}\"\r\n",
+            )
             add("attachments/${row.id}/same.png", "1")
             if (last != null) add("attachments/${row.id}/${freshId()}/same.png", last)
             if (extra) add("../outside", "test")
         }
     }
 
-    @Test fun validatesCompleteExportBeforeOpeningDestination() {
+    @Test
+    fun validatesCompleteExportBeforeOpeningDestination() {
         val file = File.createTempFile("diary", ".zip")
         try {
             zip(file)
@@ -49,6 +63,8 @@ class ExportTest {
             assertTrue(runCatching { verifyExport(file, sample.pet.id) }.isFailure)
             file.writeBytes(file.readBytes().dropLast(20).toByteArray())
             assertTrue(runCatching { verifyExport(file, sample.pet.id) }.isFailure)
-        } finally { file.delete() }
+        } finally {
+            file.delete()
+        }
     }
 }

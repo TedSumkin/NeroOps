@@ -12,19 +12,29 @@ import org.junit.Assert.*
 import org.junit.Test
 import ru.neroops.data.remote.*
 
-internal fun sampleJson(): String = checkNotNull(
-    RemoteTest::class.java.getResourceAsStream("/diary.json")
-).bufferedReader().use { it.readText() }
+internal fun sampleJson(): String =
+    checkNotNull(RemoteTest::class.java.getResourceAsStream("/diary.json")).bufferedReader().use {
+        it.readText()
+    }
 
 class RemoteTest {
-    @Test fun acceptsRenewedCertificatesForSameHostButRejectsExpiredOrMismatchedOnes() = runBlocking {
+    @Test
+    fun acceptsRenewedCertificatesForSameHostButRejectsExpiredOrMismatchedOnes() = runBlocking {
         val authority = HeldCertificate.Builder().certificateAuthority(0).build()
-        val trust = HandshakeCertificates.Builder().addTrustedCertificate(authority.certificate).build()
-        val client = OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
+        val trust =
+            HandshakeCertificates.Builder().addTrustedCertificate(authority.certificate).build()
+        val client =
+            OkHttpClient.Builder()
+                .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
+                .build()
         val now = System.currentTimeMillis()
         suspend fun connect(host: String, expires: Long) {
-            val leaf = HeldCertificate.Builder().signedBy(authority).addSubjectAlternativeName(host)
-                .validityInterval(now - 120_000L, expires).build()
+            val leaf =
+                HeldCertificate.Builder()
+                    .signedBy(authority)
+                    .addSubjectAlternativeName(host)
+                    .validityInterval(now - 120_000L, expires)
+                    .build()
             val server = HandshakeCertificates.Builder().heldCertificate(leaf).build()
             MockWebServer().use {
                 it.useHttps(server.sslSocketFactory(), false)
@@ -35,24 +45,39 @@ class RemoteTest {
         }
         connect("localhost", now + 120_000L)
         connect("localhost", now + 240_000L)
-        for ((host, expiry) in listOf("localhost" to now - 60_000L, "invalid.example" to now + 120_000L)) {
+        for ((host, expiry) in
+            listOf("localhost" to now - 60_000L, "invalid.example" to now + 120_000L)) {
             val error = runCatching { connect(host, expiry) }.exceptionOrNull()
             assertTrue(error is javax.net.ssl.SSLException)
             assertEquals(Action.HALT, failure(error!!).action)
         }
     }
 
-    @Test fun requiresAnHttpsOriginWithoutPathUserInfoOrQuery() {
+    @Test
+    fun requiresAnHttpsOriginWithoutPathUserInfoOrQuery() {
         assertEquals("https://example.org:8443", origin("  https://EXAMPLE.org:8443/ "))
         assertEquals("https://127.0.0.1", origin("https://127.0.0.1:443"))
-        listOf("http://host", "https://u:p@host", "https://host/x", "https://host/#id",
-            "https://host/?q", "https://host/a/..", "https://host:0", "https://host:99999",
-            "https://@host", "https://1.2.3.999", "https://host\\other", "").forEach {
-            assertThrows(it, IllegalArgumentException::class.java) { origin(it) }
-        }
+        listOf(
+                "http://host",
+                "https://u:p@host",
+                "https://host/x",
+                "https://host/#id",
+                "https://host/?q",
+                "https://host/a/..",
+                "https://host:0",
+                "https://host:99999",
+                "https://@host",
+                "https://1.2.3.999",
+                "https://host\\other",
+                "",
+            )
+            .forEach {
+                assertThrows(it, IllegalArgumentException::class.java) { origin(it) }
+            }
     }
 
-    @Test fun unknownResponseFieldsAndKindsSurvive() {
+    @Test
+    fun unknownResponseFieldsAndKindsSurvive() {
         val body = wire.decodeFromString<Bootstrap>(sampleJson().replace("\"note\"", "\"future\""))
         assertEquals("future", body.recent_entries.last().type)
         assertEquals(9, body.recent_entries.size)
@@ -63,16 +88,22 @@ class RemoteTest {
         assertEquals(9, body.entry_types.size)
     }
 
-    @Test fun passwordStaysOnOriginalHostAndRedirectIsNotFollowed() = runBlocking {
+    @Test
+    fun passwordStaysOnOriginalHostAndRedirectIsNotFollowed() = runBlocking {
         val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val keys = HandshakeCertificates.Builder().heldCertificate(cert).build()
         val trust = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
-        val http = OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
+        val http =
+            OkHttpClient.Builder()
+                .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
+                .build()
         MockWebServer().use { first ->
             MockWebServer().use { second ->
                 first.useHttps(keys.sslSocketFactory(), false)
                 second.useHttps(keys.sslSocketFactory(), false)
-                first.enqueue(MockResponse().setResponseCode(302).addHeader("Location", second.url("/")))
+                first.enqueue(
+                    MockResponse().setResponseCode(302).addHeader("Location", second.url("/"))
+                )
                 first.enqueue(MockResponse().setResponseCode(401).setBody("<html>Private</html>"))
                 val api = service(origin(first.url("/").toString()), "dog", "test", http)
                 assertEquals(302, api.health().code())

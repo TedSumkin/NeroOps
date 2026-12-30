@@ -15,61 +15,104 @@ import androidx.compose.ui.unit.sp
 val Pine = Color(0xFF193E33)
 val Sun = Color(0xFFF3C875)
 val Cream = Color(0xFFF7F6EF)
-private val Day = lightColorScheme(
-    primary = Color(0xFF195546), onPrimary = Color.White,
-    primaryContainer = Color(0xFFD9E9DF), onPrimaryContainer = Pine,
-    secondary = Color(0xFF854719), secondaryContainer = Color(0xFFFFE8C2),
-    onSecondaryContainer = Color(0xFF5B330E),
-    background = Cream, onBackground = Color(0xFF152E27),
-    surface = Color(0xFFFFFEFA), onSurface = Color(0xFF19332C),
-    surfaceVariant = Color(0xFFE9ECE4), onSurfaceVariant = Color(0xFF52665E),
-    outline = Color(0xFF78867C), outlineVariant = Color(0xFFD9DDD4),
-    surfaceContainer = Color(0xFFF0F1EB), surfaceContainerLow = Cream,
-    surfaceContainerHighest = Color(0xFFE3E9E1), surfaceTint = Pine,
-)
-private val Night = darkColorScheme(
-    primary = Color(0xFF9ED9BC), onPrimary = Pine, primaryContainer = Color(0xFF25493F),
-    onPrimaryContainer = Color(0xFFD9F7E7), background = Color(0xFF101D18),
-    surface = Color(0xFF1B2A25), onSurface = Cream, onBackground = Cream,
-    surfaceVariant = Color(0xFF273931), onSurfaceVariant = Color(0xFFBACBC1),
-    secondary = Sun, secondaryContainer = Color(0xFF56401E), onSecondaryContainer = Sun,
-    surfaceContainer = Color(0xFF1F3028), surfaceContainerLow = Color(0xFF182620),
-    surfaceContainerHighest = Color(0xFF384840), outlineVariant = Color(0xFF3D554B),
-    outline = Color(0xFF80988C), surfaceTint = Color(0xFF9ED9BC),
-)
+private val Day =
+    lightColorScheme(
+        primary = Color(0xFF195546),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFD9E9DF),
+        onPrimaryContainer = Pine,
+        secondary = Color(0xFF854719),
+        secondaryContainer = Color(0xFFFFE8C2),
+        onSecondaryContainer = Color(0xFF5B330E),
+        background = Cream,
+        onBackground = Color(0xFF152E27),
+        surface = Color(0xFFFFFEFA),
+        onSurface = Color(0xFF19332C),
+        surfaceVariant = Color(0xFFE9ECE4),
+        onSurfaceVariant = Color(0xFF52665E),
+        outline = Color(0xFF78867C),
+        outlineVariant = Color(0xFFD9DDD4),
+        surfaceContainer = Color(0xFFF0F1EB),
+        surfaceContainerLow = Cream,
+        surfaceContainerHighest = Color(0xFFE3E9E1),
+        surfaceTint = Pine,
+    )
+private val Night =
+    darkColorScheme(
+        primary = Color(0xFF9ED9BC),
+        onPrimary = Pine,
+        primaryContainer = Color(0xFF25493F),
+        onPrimaryContainer = Color(0xFFD9F7E7),
+        background = Color(0xFF101D18),
+        surface = Color(0xFF1B2A25),
+        onSurface = Cream,
+        onBackground = Cream,
+        surfaceVariant = Color(0xFF273931),
+        onSurfaceVariant = Color(0xFFBACBC1),
+        secondary = Sun,
+        secondaryContainer = Color(0xFF56401E),
+        onSecondaryContainer = Sun,
+        surfaceContainer = Color(0xFF1F3028),
+        surfaceContainerLow = Color(0xFF182620),
+        surfaceContainerHighest = Color(0xFF384840),
+        outlineVariant = Color(0xFF3D554B),
+        outline = Color(0xFF80988C),
+        surfaceTint = Color(0xFF9ED9BC),
+    )
 
-@Composable fun NeroTheme(content: @Composable () -> Unit) {
+@Composable
+fun NeroTheme(content: @Composable () -> Unit) {
     val base = Typography()
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) Night else Day,
-        typography = base.copy(
-            headlineLarge = base.headlineLarge.copy(
-                fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
-                fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.7).sp,
+        typography =
+            base.copy(
+                headlineLarge =
+                    base.headlineLarge.copy(
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 32.sp,
+                        lineHeight = 38.sp,
+                        letterSpacing = (-0.7).sp,
+                    ),
+                titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                labelLarge =
+                    base.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
             ),
-            titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            labelLarge = base.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
-        ),
-        shapes = Shapes(
-            small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp),
-            large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(30.dp),
-        ),
+        shapes =
+            Shapes(
+                small = RoundedCornerShape(12.dp),
+                medium = RoundedCornerShape(16.dp),
+                large = RoundedCornerShape(22.dp),
+                extraLarge = RoundedCornerShape(30.dp),
+            ),
         content = content,
     )
 }
 
-@Composable fun Hint(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+@Composable
+fun Hint(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
-@Composable fun FailureText(text: String) {
+@Composable
+fun FailureText(text: String) {
     Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
 }
 
-@Composable fun ActionButton(text: String, enabled: Boolean = true, action: () -> Unit) {
-    Button(onClick = action, enabled = enabled,
-        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+@Composable
+fun ActionButton(text: String, enabled: Boolean = true, action: () -> Unit) {
+    Button(
+        onClick = action,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+    ) {
         Text(text)
     }
 }

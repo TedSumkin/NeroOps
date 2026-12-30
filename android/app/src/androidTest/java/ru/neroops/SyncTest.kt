@@ -19,7 +19,8 @@ import ru.neroops.data.local.*
 import ru.neroops.data.remote.*
 import ru.neroops.data.sync.*
 
-private fun <T> errorResponse(status: Int) = Response.error<T>(status, "test proxy".toResponseBody())
+private fun <T> errorResponse(status: Int) =
+    Response.error<T>(status, "test proxy".toResponseBody())
 
 private open class Server : DiaryApi {
     val entries = linkedMapOf<String, Entry>()
@@ -27,32 +28,77 @@ private open class Server : DiaryApi {
     var caps: Capabilities? = Capabilities(true, true)
     var creates = 0
     var status = 200
+
     override suspend fun health() = Response.success(Health("ok"))
-    override suspend fun bootstrap(): Response<Bootstrap> = if (status == 200)
-        Response.success(diary().copy(revision = revision, capabilities = caps,
-            recent_entries = entries.values.take(100))) else errorResponse(status)
-    override suspend fun page(limit: Int, offset: Int): Response<Page> = Response.success(
-        Page(entries.values.drop(offset).take(limit), entries.size, limit, offset, revision)
-    )
-    override suspend fun ids() = Response.success(entries.keys.toList(), headersOf("X-Diary-Revision", "$revision"))
-    override suspend fun entry(id: String) = entries[id]?.let { Response.success(it) } ?: errorResponse(404)
+
+    override suspend fun bootstrap(): Response<Bootstrap> =
+        if (status == 200)
+            Response.success(
+                diary()
+                    .copy(
+                        revision = revision,
+                        capabilities = caps,
+                        recent_entries = entries.values.take(100),
+                    )
+            )
+        else errorResponse(status)
+
+    override suspend fun page(limit: Int, offset: Int): Response<Page> =
+        Response.success(
+            Page(entries.values.drop(offset).take(limit), entries.size, limit, offset, revision)
+        )
+
+    override suspend fun ids() =
+        Response.success(entries.keys.toList(), headersOf("X-Diary-Revision", "$revision"))
+
+    override suspend fun entry(id: String) =
+        entries[id]?.let { Response.success(it) } ?: errorResponse(404)
+
     override suspend fun create(fields: EntryCreate): Response<Entry> {
         creates++
         if (fields.note == "invalid") return errorResponse(422)
-        val item = Entry(fields.id, fields.pet_id, fields.type, fields.occurred_at, fields.note, fields.payload, 1)
+        val item =
+            Entry(
+                fields.id,
+                fields.pet_id,
+                fields.type,
+                fields.occurred_at,
+                fields.note,
+                fields.payload,
+                1,
+            )
         entries[item.id] = item
         revision++
         return Response.success(item)
     }
-    override suspend fun edit(id: String, etag: String, fields: EntryChanges): Response<Entry> = errorResponse(412)
-    override suspend fun editPet(etag: String, fields: PetChanges): Response<Pet> = errorResponse(412)
-    override suspend fun remove(id: String, etag: String): Response<Unit> = error("unexpected delete")
-    override suspend fun upload(id: String, etag: String, attachment: String, file: MultipartBody.Part):
-        Response<Attachment> = error("unexpected upload")
+
+    override suspend fun edit(id: String, etag: String, fields: EntryChanges): Response<Entry> =
+        errorResponse(412)
+
+    override suspend fun editPet(etag: String, fields: PetChanges): Response<Pet> =
+        errorResponse(412)
+
+    override suspend fun remove(id: String, etag: String): Response<Unit> =
+        error("unexpected delete")
+
+    override suspend fun upload(
+        id: String,
+        etag: String,
+        attachment: String,
+        file: MultipartBody.Part,
+    ): Response<Attachment> = error("unexpected upload")
+
     override suspend fun file(id: String): Response<ResponseBody> = error("unexpected file read")
-    override suspend fun removeFile(id: String, etag: String): Response<Unit> = error("unexpected file delete")
-    override suspend fun summary(from: String, to: String): Response<Summary> = error("unexpected report")
-    override suspend fun report(from: String, to: String): Response<Report> = error("unexpected report")
+
+    override suspend fun removeFile(id: String, etag: String): Response<Unit> =
+        error("unexpected file delete")
+
+    override suspend fun summary(from: String, to: String): Response<Summary> =
+        error("unexpected report")
+
+    override suspend fun report(from: String, to: String): Response<Report> =
+        error("unexpected report")
+
     override suspend fun export(): Response<ResponseBody> = error("unexpected export")
 }
 
@@ -70,41 +116,51 @@ class SyncTest {
             store.activate(profile, diary())
             val files = PrivateFiles(dir)
             test(store, files, SyncEngine(store, files))
-        } finally { db.close(); dir.deleteRecursively() }
-    }
-
-    @Test fun paginationRestartsOnceAndKeepsFullSnapshotAndLocalChangesOnFailure() = scenario { store, _, engine ->
-        var firstPage = 0
-        var failBoth = false
-        val server = object : Server() {
-            override suspend fun page(limit: Int, offset: Int): Response<Page> {
-                if (offset == 0) firstPage++
-                if (offset > 0 && (failBoth || firstPage == 1)) revision++
-                return super.page(limit, offset)
-            }
+        } finally {
+            db.close()
+            dir.deleteRecursively()
         }
-        repeat(201) { val item = note("$it").copy(version = 1); server.entries[item.id] = item }
-        engine.history(profile, server)
-        assertEquals(2, firstPage)
-        assertEquals(201, store.dao.entries(p).size)
-        val local = note()
-        store.create(p, local)
-        server.entries.remove(server.entries.keys.first())
-        val replacement = note("replacement").copy(version = 1)
-        server.entries[replacement.id] = replacement
-        failBoth = true
-        assertTrue(runCatching { engine.history(profile, server) }.isFailure)
-        assertEquals(4, firstPage)
-        assertNull(store.dao.row(p, replacement.id))
-        assertEquals(202, store.dao.entries(p).size)
-        assertTrue(store.dao.stagedIds(p).isEmpty())
-        server.entries.clear()
-        failBoth = false
-        engine.history(profile, server)
-        assertEquals(local, store.dao.entries(p).single().entry())
     }
 
-    @Test fun blockedOrLegacySessionDoesNotSendButValidReentryDrainsFortyIndependentChanges() =
+    @Test
+    fun paginationRestartsOnceAndKeepsFullSnapshotAndLocalChangesOnFailure() =
+        scenario { store, _, engine ->
+            var firstPage = 0
+            var failBoth = false
+            val server =
+                object : Server() {
+                    override suspend fun page(limit: Int, offset: Int): Response<Page> {
+                        if (offset == 0) firstPage++
+                        if (offset > 0 && (failBoth || firstPage == 1)) revision++
+                        return super.page(limit, offset)
+                    }
+                }
+            repeat(201) {
+                val item = note("$it").copy(version = 1)
+                server.entries[item.id] = item
+            }
+            engine.history(profile, server)
+            assertEquals(2, firstPage)
+            assertEquals(201, store.dao.entries(p).size)
+            val local = note()
+            store.create(p, local)
+            server.entries.remove(server.entries.keys.first())
+            val replacement = note("replacement").copy(version = 1)
+            server.entries[replacement.id] = replacement
+            failBoth = true
+            assertTrue(runCatching { engine.history(profile, server) }.isFailure)
+            assertEquals(4, firstPage)
+            assertNull(store.dao.row(p, replacement.id))
+            assertEquals(202, store.dao.entries(p).size)
+            assertTrue(store.dao.stagedIds(p).isEmpty())
+            server.entries.clear()
+            failBoth = false
+            engine.history(profile, server)
+            assertEquals(local, store.dao.entries(p).single().entry())
+        }
+
+    @Test
+    fun blockedOrLegacySessionDoesNotSendButValidReentryDrainsFortyIndependentChanges() =
         scenario { store, _, engine ->
             val server = Server()
             val bad = note("invalid")
@@ -135,14 +191,16 @@ class SyncTest {
             assertEquals(0, store.dao.pendingCount(p))
         }
 
-    @Test fun staleProfileCannotPublishOrPrune() = scenario { store, _, engine ->
+    @Test
+    fun staleProfileCannotPublishOrPrune() = scenario { store, _, engine ->
         val other = Profile.from(profile.address, "other", "encrypted", diary())
-        val server = object : Server() {
-            override suspend fun ids(): Response<List<String>> {
-                store.activate(other, diary())
-                return super.ids()
+        val server =
+            object : Server() {
+                override suspend fun ids(): Response<List<String>> {
+                    store.activate(other, diary())
+                    return super.ids()
+                }
             }
-        }
         val old = note().copy(version = 1)
         store.dao.saveEntry(old.row(p))
         assertTrue(runCatching { engine.history(profile, server) }.isFailure)
@@ -151,29 +209,39 @@ class SyncTest {
         assertTrue(store.dao.entries(other.id).isEmpty())
     }
 
-    @Test fun refreshWhileEditingKeepsBothVariantsAndBlocksDependentFiles() = scenario { store, files, engine ->
-        val local = note("пока форма открыта").copy(version = 2)
-        val remote = local.copy(version = 3, note = "правка в браузере")
-        val file = files.copy(p, local.id, "draft.pdf", "application/pdf", "document".byteInputStream())
-        val server = Server()
-        server.entries[local.id] = remote
-        engine.history(profile, server)
-        store.change(p, local, Change.EDIT, listOf(file))
-        engine.run(profile, server)
-        val ops = store.dao.operations(p)
-        assertEquals(2, ops.size)
-        assertEquals(Phase.CONFLICT, ops.first().phase)
-        assertEquals(0, ops.first().attempts)
-        assertEquals(ops.first().id, ops.last().afterId)
-        assertEquals(remote, wire.decodeFromString<Entry>(ops.first().remote!!))
-        assertEquals(local, store.dao.row(p, local.id)?.entry())
-        assertEquals(file, store.dao.file(p, file.id))
-        assertEquals(listOf(file), store.resolve(profile, ops.first(), remote))
-        assertEquals(remote, store.dao.row(p, local.id)?.entry())
-        assertEquals(0, store.dao.pendingCount(p))
-    }
+    @Test
+    fun refreshWhileEditingKeepsBothVariantsAndBlocksDependentFiles() =
+        scenario { store, files, engine ->
+            val local = note("пока форма открыта").copy(version = 2)
+            val remote = local.copy(version = 3, note = "правка в браузере")
+            val file =
+                files.copy(
+                    p,
+                    local.id,
+                    "draft.pdf",
+                    "application/pdf",
+                    "document".byteInputStream(),
+                )
+            val server = Server()
+            server.entries[local.id] = remote
+            engine.history(profile, server)
+            store.change(p, local, Change.EDIT, listOf(file))
+            engine.run(profile, server)
+            val ops = store.dao.operations(p)
+            assertEquals(2, ops.size)
+            assertEquals(Phase.CONFLICT, ops.first().phase)
+            assertEquals(0, ops.first().attempts)
+            assertEquals(ops.first().id, ops.last().afterId)
+            assertEquals(remote, wire.decodeFromString<Entry>(ops.first().remote!!))
+            assertEquals(local, store.dao.row(p, local.id)?.entry())
+            assertEquals(file, store.dao.file(p, file.id))
+            assertEquals(listOf(file), store.resolve(profile, ops.first(), remote))
+            assertEquals(remote, store.dao.row(p, local.id)?.entry())
+            assertEquals(0, store.dao.pendingCount(p))
+        }
 
-    @Test fun deletionDuringEditNeedsExplicitNewUuid() = scenario { store, _, engine ->
+    @Test
+    fun deletionDuringEditNeedsExplicitNewUuid() = scenario { store, _, engine ->
         val local = note().copy(version = 4)
         val server = Server()
         store.dao.saveEntry(local.row(p))
@@ -190,7 +258,8 @@ class SyncTest {
         assertEquals(listOf(copy.id), server.entries.keys.toList())
     }
 
-    @Test fun profileRefreshWhileEditingRetainsTheNewerServerFields() = scenario { store, _, _ ->
+    @Test
+    fun profileRefreshWhileEditingRetainsTheNewerServerFields() = scenario { store, _, _ ->
         val local = profile.pet().copy(name = "С телефона")
         val remote = local.copy(name = "На сервере", version = 2)
         store.setCapabilities(profile, diary().copy(pet = remote))
@@ -205,15 +274,17 @@ class SyncTest {
         assertEquals(remote.version, merged.baseVersion)
     }
 
-    @Test fun retryAfterBlocksManualRefreshAndNewWorkAcrossLogin() = scenario { store, _, engine ->
+    @Test
+    fun retryAfterBlocksManualRefreshAndNewWorkAcrossLogin() = scenario { store, _, engine ->
         var calls = 0
-        val server = object : Server() {
-            override suspend fun bootstrap(): Response<Bootstrap> {
-                calls++
-                if (calls == 1) throw ApiProblem(Action.RETRY, "rate limit", 429, "120")
-                return super.bootstrap()
+        val server =
+            object : Server() {
+                override suspend fun bootstrap(): Response<Bootstrap> {
+                    calls++
+                    if (calls == 1) throw ApiProblem(Action.RETRY, "rate limit", 429, "120")
+                    return super.bootstrap()
+                }
             }
-        }
         val before = System.currentTimeMillis()
         engine.run(profile, server)
         store.resume(profile)
@@ -227,50 +298,77 @@ class SyncTest {
         assertEquals(1, store.dao.pendingCount(p))
     }
 
-    @Test fun incompleteHistoryAndDuplicateIdsCannotReplacePreviousSnapshot() = scenario { store, _, engine ->
-        val preserved = note("вчера").copy(version = 1)
-        store.dao.saveEntry(preserved.row(p))
-        val duplicate = note("новая").copy(version = 1)
-        var attempts = 0
-        val server = object : Server() {
-            override suspend fun page(limit: Int, offset: Int): Response<Page> {
-                attempts++
-                return Response.success(Page(listOf(duplicate, duplicate), 2, limit, offset, 3L))
-            }
+    @Test
+    fun incompleteHistoryAndDuplicateIdsCannotReplacePreviousSnapshot() =
+        scenario { store, _, engine ->
+            val preserved = note("вчера").copy(version = 1)
+            store.dao.saveEntry(preserved.row(p))
+            val duplicate = note("новая").copy(version = 1)
+            var attempts = 0
+            val server =
+                object : Server() {
+                    override suspend fun page(limit: Int, offset: Int): Response<Page> {
+                        attempts++
+                        return Response.success(
+                            Page(listOf(duplicate, duplicate), 2, limit, offset, 3L)
+                        )
+                    }
+                }
+            assertTrue(runCatching { engine.history(profile, server) }.isFailure)
+            assertEquals(2, attempts)
+            assertEquals(listOf(preserved), store.dao.entries(p).map { it.entry() })
+            assertTrue(store.dao.stagedIds(p).isEmpty())
         }
-        assertTrue(runCatching { engine.history(profile, server) }.isFailure)
-        assertEquals(2, attempts)
-        assertEquals(listOf(preserved), store.dao.entries(p).map { it.entry() })
-        assertTrue(store.dao.stagedIds(p).isEmpty())
-    }
 
-    @Test fun sixthFileRollsBackTheEntryAndWholeQueue() = scenario { store, files, _ ->
+    @Test
+    fun sixthFileRollsBackTheEntryAndWholeQueue() = scenario { store, files, _ ->
         val local = note()
-        val six = List(6) { files.copy(p, local.id, "same.png", "image/png", "photo".byteInputStream()) }
+        val six =
+            List(6) { files.copy(p, local.id, "same.png", "image/png", "photo".byteInputStream()) }
         assertTrue(runCatching { store.create(p, local, six) }.isFailure)
         assertNull(store.dao.row(p, local.id))
         assertTrue(store.dao.operations(p).isEmpty())
         assertTrue(store.dao.files().isEmpty())
     }
 
-    @Test fun thirdOfFiveFilesLosesReplyAndIsConfirmedByHashWithoutReupload() =
+    @Test
+    fun thirdOfFiveFilesLosesReplyAndIsConfirmedByHashWithoutReupload() =
         scenario { store, files, engine ->
             val entry = note()
-            val batch = (1..5).map { files.copy(p, entry.id, "same.png", "image/png",
-                "bytes $it".byteInputStream()) }
-            var uploads = 0
-            val server = object : Server() {
-                override suspend fun upload(id: String, etag: String, attachment: String, file: MultipartBody.Part): Response<Attachment> {
-                    val parent = entries.getValue(id)
-                    assertEquals("\"${parent.version}\"", etag)
-                    val local = batch.single { it.id == attachment }
-                    val ack = Attachment(local.id, local.name, local.mime, local.size, local.sha)
-                    entries[id] = parent.copy(version = parent.version + 1, attachments = parent.attachments + ack)
-                    revision++
-                    if (++uploads == 3) throw IOException("after commit")
-                    return Response.success(ack)
+            val batch =
+                (1..5).map {
+                    files.copy(
+                        p,
+                        entry.id,
+                        "same.png",
+                        "image/png",
+                        "bytes $it".byteInputStream(),
+                    )
                 }
-            }
+            var uploads = 0
+            val server =
+                object : Server() {
+                    override suspend fun upload(
+                        id: String,
+                        etag: String,
+                        attachment: String,
+                        file: MultipartBody.Part,
+                    ): Response<Attachment> {
+                        val parent = entries.getValue(id)
+                        assertEquals("\"${parent.version}\"", etag)
+                        val local = batch.single { it.id == attachment }
+                        val ack =
+                            Attachment(local.id, local.name, local.mime, local.size, local.sha)
+                        entries[id] =
+                            parent.copy(
+                                version = parent.version + 1,
+                                attachments = parent.attachments + ack,
+                            )
+                        revision++
+                        if (++uploads == 3) throw IOException("after commit")
+                        return Response.success(ack)
+                    }
+                }
             store.create(p, entry, batch)
             engine.run(profile, server)
             assertEquals(3, store.dao.files().size)
@@ -280,13 +378,17 @@ class SyncTest {
             SyncEngine(store, files).run(profile, server)
             assertEquals(1, server.creates)
             assertEquals(5, uploads)
-            assertEquals(batch.map { it.sha }, server.entries.getValue(entry.id).attachments.map { it.sha256 })
+            assertEquals(
+                batch.map { it.sha },
+                server.entries.getValue(entry.id).attachments.map { it.sha256 },
+            )
             assertTrue(store.dao.operations(p).isEmpty())
             assertTrue(store.dao.files().isEmpty())
             assertTrue(batch.all { runCatching { files.checked(it) }.isFailure })
         }
 
-    @Test fun bothSidesRemainAvailableAfterStaleEdit() = scenario { store, _, engine ->
+    @Test
+    fun bothSidesRemainAvailableAfterStaleEdit() = scenario { store, _, engine ->
         val local = note("с телефона").copy(version = 2)
         val remote = local.copy(version = 3, note = "из браузера")
         val server = Server()

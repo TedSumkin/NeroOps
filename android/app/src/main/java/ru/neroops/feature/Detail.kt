@@ -18,7 +18,8 @@ import ru.neroops.DiaryViewModel
 import ru.neroops.data.local.*
 import ru.neroops.data.remote.*
 
-@Composable private fun EntryBody(entry: Entry, p: Profile, title: String) {
+@Composable
+private fun EntryBody(entry: Entry, p: Profile, title: String) {
     SheetCard {
         Text(title, style = MaterialTheme.typography.titleMedium)
         val time = entry.local(p)
@@ -35,9 +36,15 @@ import ru.neroops.data.remote.*
     }
 }
 
-@Composable fun Detail(
-    p: Profile, state: DiaryState, entry: Entry, model: DiaryViewModel,
-    back: () -> Unit, edit: (Operation?) -> Unit, signIn: () -> Unit,
+@Composable
+fun Detail(
+    p: Profile,
+    state: DiaryState,
+    entry: Entry,
+    model: DiaryViewModel,
+    back: () -> Unit,
+    edit: (Operation?) -> Unit,
+    signIn: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -53,25 +60,57 @@ import ru.neroops.data.remote.*
         error = null
         busy = true
         scope.launch {
-            try { block() }
-            catch (e: Exception) { error = uiError(e) }
-            finally { busy = false }
+            try {
+                block()
+            } catch (e: Exception) {
+                error = uiError(e)
+            } finally {
+                busy = false
+            }
         }
     }
 
     decision?.let { choice ->
-        val (title, description, label) = when (choice) {
-            "delete" -> Triple("Удалить событие?", "После отправки запись и её вложения исчезнут из дневника на всех устройствах.", "Удалить")
-            "accept" -> Triple("Принять версию сервера?", "Локальные изменения и неотправленные вложения этой записи будут удалены.", "Принять")
-            "copy" -> Triple("Создать отдельную запись?", "Текст и ожидающие отправки файлы попадут в копию. Уже загруженные вложения останутся у исходной записи.", "Создать копию")
-            else -> Triple("Удалить файл?", "После синхронизации файл будет удалён из дневника.", "Удалить")
-        }
+        val (title, description, label) =
+            when (choice) {
+                "delete" ->
+                    Triple(
+                        "Удалить событие?",
+                        "После отправки запись и её вложения исчезнут из дневника на всех устройствах.",
+                        "Удалить",
+                    )
+                "accept" ->
+                    Triple(
+                        "Принять версию сервера?",
+                        "Локальные изменения и неотправленные вложения этой записи будут удалены.",
+                        "Принять",
+                    )
+                "copy" ->
+                    Triple(
+                        "Создать отдельную запись?",
+                        "Текст и ожидающие отправки файлы попадут в копию. Уже загруженные вложения останутся у исходной записи.",
+                        "Создать копию",
+                    )
+                else ->
+                    Triple(
+                        "Удалить файл?",
+                        "После синхронизации файл будет удалён из дневника.",
+                        "Удалить",
+                    )
+            }
         ConfirmDialog(title, description, label, { decision = null }) {
             decision = null
             act {
                 when (choice) {
-                    "delete" -> { model.remove(p, entry); back() }
-                    "accept", "copy" -> { model.decide(p, checkNotNull(op), choice == "copy"); back() }
+                    "delete" -> {
+                        model.remove(p, entry)
+                        back()
+                    }
+                    "accept",
+                    "copy" -> {
+                        model.decide(p, checkNotNull(op), choice == "copy")
+                        back()
+                    }
                     else -> model.remove(p, entry, choice)
                 }
             }
@@ -80,70 +119,103 @@ import ru.neroops.data.remote.*
 
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(kinds[entry.type]?.label ?: entry.type, back) {
-            if (canChange) IconButton(onClick = { edit(null) }) { Icon(Icons.Default.Edit, "Редактировать") }
+            if (canChange)
+                IconButton(onClick = { edit(null) }) { Icon(Icons.Default.Edit, "Редактировать") }
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 17.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 17.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             if (p.halted || !p.writable) SyncNotice(p, state, { act { model.retry(p) } }, signIn)
             EntryBody(entry, p, if (op != null) "На телефоне" else "Сохранено")
-            if (op != null) SheetCard {
-                Text(op.status(), style = MaterialTheme.typography.titleMedium)
-                if (op.message != null) FailureText(op.message)
-                when (op.kind) {
-                    Change.DELETE -> Hint("Ожидает удаления из дневника")
-                    Change.DELETE_FILE -> Hint("Ожидает удаления вложения")
-                    Change.UPLOAD -> {
-                        val sent = entry.attachments.size
-                        Hint("Запись сохранена. Файлов на сервере — $sent из ${sent + waiting.size}")
+            if (op != null)
+                SheetCard {
+                    Text(op.status(), style = MaterialTheme.typography.titleMedium)
+                    if (op.message != null) FailureText(op.message)
+                    when (op.kind) {
+                        Change.DELETE -> Hint("Ожидает удаления из дневника")
+                        Change.DELETE_FILE -> Hint("Ожидает удаления вложения")
+                        Change.UPLOAD -> {
+                            val sent = entry.attachments.size
+                            Hint(
+                                "Запись сохранена. Файлов на сервере — $sent из ${sent + waiting.size}"
+                            )
+                        }
+                        else -> Unit
                     }
-                    else -> Unit
-                }
-                waiting.forEach { Hint("${it.name} · ${it.size / 1024} КиБ") }
-                if (op.phase == Phase.RETRY || op.phase == Phase.MANUAL || op.phase == Phase.PENDING) {
-                    OutlinedButton(onClick = { act { model.retry(p, entry.id) } }, enabled = !busy) {
-                        Text("Повторить отправку")
+                    waiting.forEach { Hint("${it.name} · ${it.size / 1024} КиБ") }
+                    if (
+                        op.phase == Phase.RETRY ||
+                            op.phase == Phase.MANUAL ||
+                            op.phase == Phase.PENDING
+                    ) {
+                        OutlinedButton(
+                            onClick = { act { model.retry(p, entry.id) } },
+                            enabled = !busy,
+                        ) {
+                            Text("Повторить отправку")
+                        }
                     }
-                }
-                if (op.phase == Phase.INVALID && op.kind in setOf(Change.CREATE, Change.EDIT)) {
-                    ActionButton("Исправить запись", !busy) { edit(op) }
-                }
-                if (op.phase == Phase.INVALID && op.kind == Change.UPLOAD) {
-                    Hint("Выберите один файл для замены.")
-                    FilePicker(0, busy) { uris ->
-                        if (uris.isNotEmpty()) act { model.attach(p, entry, uris, op) }
+                    if (op.phase == Phase.INVALID && op.kind in setOf(Change.CREATE, Change.EDIT)) {
+                        ActionButton("Исправить запись", !busy) { edit(op) }
                     }
-                }
-            }
-            if (op != null && op.phase in setOf(Phase.CONFLICT, Phase.INVALID)) {
-                val remote = op.remote?.let { wire.decodeFromString<Entry>(it) }
-                if (remote != null) EntryBody(remote, p, "На сервере")
-                else if (op.phase == Phase.CONFLICT) Hint("Серверный вариант удалён или пока недоступен.")
-                if (op.phase == Phase.CONFLICT && p.writable && entry.type in kinds)
-                    ActionButton("Сохранить отдельной записью", !busy) { decision = "copy" }
-                OutlinedButton(onClick = { decision = "accept" }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (op.phase == Phase.INVALID) "Отменить локальные изменения" else "Принять версию сервера")
-                }
-            }
-            if (error != null) FailureText(error!!)
-            if (entry.attachments.isNotEmpty()) SheetCard {
-                Text("Вложения", style = MaterialTheme.typography.titleMedium)
-                entry.attachments.forEach { file ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
-                            act { context.startActivity(model.viewFile(p, file)) }
-                        }) { Text(file.filename) }
-                        if (canChange) IconButton(onClick = { decision = file.id }, enabled = !busy) {
-                            Icon(Icons.Default.Delete, "Удалить файл ${file.filename}")
+                    if (op.phase == Phase.INVALID && op.kind == Change.UPLOAD) {
+                        Hint("Выберите один файл для замены.")
+                        FilePicker(0, busy) { uris ->
+                            if (uris.isNotEmpty()) act { model.attach(p, entry, uris, op) }
                         }
                     }
                 }
+            if (op != null && op.phase in setOf(Phase.CONFLICT, Phase.INVALID)) {
+                val remote = op.remote?.let { wire.decodeFromString<Entry>(it) }
+                if (remote != null) EntryBody(remote, p, "На сервере")
+                else if (op.phase == Phase.CONFLICT)
+                    Hint("Серверный вариант удалён или пока недоступен.")
+                if (op.phase == Phase.CONFLICT && p.writable && entry.type in kinds)
+                    ActionButton("Сохранить отдельной записью", !busy) { decision = "copy" }
+                OutlinedButton(
+                    onClick = { decision = "accept" },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        if (op.phase == Phase.INVALID) "Отменить локальные изменения"
+                        else "Принять версию сервера"
+                    )
+                }
             }
+            if (error != null) FailureText(error!!)
+            if (entry.attachments.isNotEmpty())
+                SheetCard {
+                    Text("Вложения", style = MaterialTheme.typography.titleMedium)
+                    entry.attachments.forEach { file ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                modifier = Modifier.weight(1f),
+                                enabled = !busy,
+                                onClick = {
+                                    act { context.startActivity(model.viewFile(p, file)) }
+                                },
+                            ) {
+                                Text(file.filename)
+                            }
+                            if (canChange)
+                                IconButton(onClick = { decision = file.id }, enabled = !busy) {
+                                    Icon(Icons.Default.Delete, "Удалить файл ${file.filename}")
+                                }
+                        }
+                    }
+                }
             if (canChange) {
                 FilePicker(entry.attachments.size, busy) { uris ->
                     if (uris.isNotEmpty()) act { model.attach(p, entry, uris) }
                 }
                 TextButton(onClick = { decision = "delete" }, enabled = !busy) {
-                    Text("Удалить запись", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Удалить запись",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
             Spacer(Modifier.height(15.dp))

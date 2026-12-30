@@ -15,16 +15,18 @@ import ru.neroops.feature.*
 
 @RunWith(AndroidJUnit4::class)
 class InteropTest {
-    @Test fun everyKindRoundTripsFromRoomToTheSharedApi() = runBlocking {
+    @Test
+    fun everyKindRoundTripsFromRoomToTheSharedApi() = runBlocking {
         val password = standPassword()
         val mode = InstrumentationRegistry.getArguments().getString("client")
         val instrument = InstrumentationRegistry.getInstrumentation()
         val app = instrument.targetContext.applicationContext as NeroApp
         app.ready.await()
         val store = app.store
-        val sample = instrument.context.assets.open("diary.json").bufferedReader().use {
-            wire.decodeFromString<Bootstrap>(it.readText())
-        }
+        val sample =
+            instrument.context.assets.open("diary.json").bufferedReader().use {
+                wire.decodeFromString<Bootstrap>(it.readText())
+            }
         val api = service(STAND_ORIGIN, "tester", password)
         val bootstrap = api.connect()
         val p = profileKey(STAND_ORIGIN, "tester", bootstrap.pet.id)
@@ -36,9 +38,17 @@ class InteropTest {
                 for ((index, fixture) in sample.recent_entries.withIndex()) {
                     val type = fixture.type
                     val fields = formValues(type, fixture.payload)
-                    val time = Instant.now().truncatedTo(ChronoUnit.MINUTES).minusSeconds(index * 1200L)
-                    val draft = Entry(freshId(), profile.petId, type, time.toString(),
-                        "Android · $type", buildPayload(type, fields))
+                    val time =
+                        Instant.now().truncatedTo(ChronoUnit.MINUTES).minusSeconds(index * 1200L)
+                    val draft =
+                        Entry(
+                            freshId(),
+                            profile.petId,
+                            type,
+                            time.toString(),
+                            "Android · $type",
+                            buildPayload(type, fields),
+                        )
                     store.create(p, draft)
                 }
             }
@@ -51,7 +61,10 @@ class InteropTest {
                 assertEquals(9, rows.size)
                 for (fixture in sample.recent_entries) {
                     val item = rows.single { it.type == fixture.type }
-                    assertTrue(fixture.type, sameContent(item, item.copy(payload = fixture.payload)))
+                    assertTrue(
+                        fixture.type,
+                        sameContent(item, item.copy(payload = fixture.payload)),
+                    )
                     assertTrue(item.version >= 1)
                 }
             }

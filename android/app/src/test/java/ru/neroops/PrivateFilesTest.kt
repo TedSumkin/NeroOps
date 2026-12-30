@@ -8,7 +8,8 @@ import ru.neroops.data.local.*
 import ru.neroops.data.remote.profileKey
 
 class PrivateFilesTest {
-    @Test fun streamsTheActualBytesAndCleansInterruptedCopiesAndOrphans() {
+    @Test
+    fun streamsTheActualBytesAndCleansInterruptedCopiesAndOrphans() {
         val root = Files.createTempDirectory("nero-files").toFile()
         val vault = PrivateFiles(root)
         val p = profileKey("https://host:8443", "dog", freshId())
@@ -30,8 +31,12 @@ class PrivateFilesTest {
             assertEquals(1, root.walk().filter { it.isFile }.count())
             vault.delete(first)
             assertThrows(Exception::class.java) { vault.checked(first) }
-            assertThrows(IllegalArgumentException::class.java) { vault.checked(first.copy(id = "../../outside")) }
-        } finally { root.deleteRecursively() }
+            assertThrows(IllegalArgumentException::class.java) {
+                vault.checked(first.copy(id = "../../outside"))
+            }
+        } finally {
+            root.deleteRecursively()
+        }
         Unit
     }
 }

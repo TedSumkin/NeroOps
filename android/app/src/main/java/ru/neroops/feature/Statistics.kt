@@ -23,28 +23,46 @@ fun localSummary(entries: List<Entry>, from: LocalDate, to: LocalDate, zone: Zon
         val values = entry.payload
         if (entry.type == "symptom") {
             val key = values["category"]?.jsonPrimitive?.contentOrNull ?: "other"
-            symptoms[key] = symptoms.getOrDefault(key, 0) + (values["count"]?.jsonPrimitive?.intOrNull ?: 1)
+            symptoms[key] =
+                symptoms.getOrDefault(key, 0) + (values["count"]?.jsonPrimitive?.intOrNull ?: 1)
         }
-        if (entry.type == "weight") values["weight_kg"]?.jsonPrimitive?.doubleOrNull?.let {
-            weights += Weight(time.toString(), it)
-        }
+        if (entry.type == "weight")
+            values["weight_kg"]?.jsonPrimitive?.doubleOrNull?.let {
+                weights += Weight(time.toString(), it)
+            }
         for (field in scoreLabels.keys - "severity") {
-            (values[field] as? JsonPrimitive)?.intOrNull?.let { scores.getOrPut(field) { mutableListOf() }.add(it) }
+            (values[field] as? JsonPrimitive)?.intOrNull?.let {
+                scores.getOrPut(field) { mutableListOf() }.add(it)
+            }
         }
     }
     val averages = scores.mapValues { (_, points) ->
-        points.sum().toBigDecimal().divide(points.size.toBigDecimal(), 2, RoundingMode.HALF_EVEN).toDouble()
+        points
+            .sum()
+            .toBigDecimal()
+            .divide(points.size.toBigDecimal(), 2, RoundingMode.HALF_EVEN)
+            .toDouble()
     }
-    return Summary(from.toString(), to.toString(), counts.values.sum(), counts, symptoms, averages,
+    return Summary(
+        from.toString(),
+        to.toString(),
+        counts.values.sum(),
+        counts,
+        symptoms,
+        averages,
         weights.sortedBy { eventInstant(it.occurred_at) },
-        daily.map { DailyCount(it.key.toString(), it.value) })
+        daily.map { DailyCount(it.key.toString(), it.value) },
+    )
 }
 
-fun periodKey(profile: String, from: LocalDate, to: LocalDate, zone: ZoneId) = "$profile|$from|$to|$zone"
+fun periodKey(profile: String, from: LocalDate, to: LocalDate, zone: ZoneId) =
+    "$profile|$from|$to|$zone"
 
 class ReportRequests {
     private var sequence = 0L
     private var active: Pair<String, Long>? = null
+
     fun start(period: String) = (period to ++sequence).also { active = it }
+
     fun accepts(token: Pair<String, Long>) = token == active
 }

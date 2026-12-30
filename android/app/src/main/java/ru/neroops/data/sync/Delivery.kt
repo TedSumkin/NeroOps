@@ -10,11 +10,15 @@ import ru.neroops.data.remote.*
 import ru.neroops.feature.sameContent
 
 data class Confirmation(val entry: Entry? = null, val pet: Pet? = null)
+
 data class Upload(val metadata: PendingFile, val source: () -> File)
 
 private fun conflict(entry: Entry? = null): Nothing {
-    throw ApiProblem(Action.CONFLICT, "Варианты не совпадают. Сверьте запись с сервером.",
-        remote = entry?.let { wire.encodeToString(it) })
+    throw ApiProblem(
+        Action.CONFLICT,
+        "Варианты не совпадают. Сверьте запись с сервером.",
+        remote = entry?.let { wire.encodeToString(it) },
+    )
 }
 
 private fun tag(version: Long): String {
@@ -36,27 +40,40 @@ suspend fun DiaryApi.find(id: String): Entry? {
 private fun checkFile(file: PendingFile, entry: Entry): Boolean {
     if (file.parent != entry.id) conflict(entry)
     val remote = entry.attachments.find { it.id == file.id } ?: return false
-    if (!file.sha.equals(remote.sha256, true) || remote.size_bytes != file.size ||
-        remote.mime_type != file.mime) conflict(entry)
+    if (
+        !file.sha.equals(remote.sha256, true) ||
+            remote.size_bytes != file.size ||
+            remote.mime_type != file.mime
+    )
+        conflict(entry)
     return true
 }
 
-private suspend fun sendFile(api: DiaryApi, op: Operation, upload: Upload?, current: Entry?): Confirmation {
+private suspend fun sendFile(
+    api: DiaryApi,
+    op: Operation,
+    upload: Upload?,
+    current: Entry?,
+): Confirmation {
     val file = upload?.metadata ?: throw ApiProblem(Action.CORRECT, "Выберите файл заново.")
     if (current != null) {
         if (checkFile(file, current)) return Confirmation(current)
         if (current.version != op.baseVersion) conflict(current)
     }
-    val source = try {
-        upload.source()
-    } catch (_: IOException) {
-        throw ApiProblem(Action.CORRECT, "Файл не открывается. Выберите его заново.")
-    } catch (_: IllegalArgumentException) {
-        throw ApiProblem(Action.CORRECT, "Файл повреждён или отсутствует. Выберите его заново.")
-    }
-    val part = MultipartBody.Part.createFormData(
-        "file", file.name, source.asRequestBody(file.mime.toMediaType())
-    )
+    val source =
+        try {
+            upload.source()
+        } catch (_: IOException) {
+            throw ApiProblem(Action.CORRECT, "Файл не открывается. Выберите его заново.")
+        } catch (_: IllegalArgumentException) {
+            throw ApiProblem(Action.CORRECT, "Файл повреждён или отсутствует. Выберите его заново.")
+        }
+    val part =
+        MultipartBody.Part.createFormData(
+            "file",
+            file.name,
+            source.asRequestBody(file.mime.toMediaType()),
+        )
     val receipt = api.upload(op.target, tag(op.baseVersion), file.id, part).checkedBody()
     if (receipt.id != file.id || !receipt.sha256.equals(file.sha, true)) conflict()
     val updated = api.entry(op.target).checkedBody()
@@ -68,8 +85,11 @@ private suspend fun sendPet(api: DiaryApi, op: Operation): Confirmation {
     val expected = wire.decodeFromString<Pet>(op.body)
     fun validate(pet: Pet) {
         if (pet.id != expected.id || pet.changes() != expected.changes()) {
-            throw ApiProblem(Action.CONFLICT, "Профиль изменился. Сверьте поля.",
-                remote = wire.encodeToString(pet))
+            throw ApiProblem(
+                Action.CONFLICT,
+                "Профиль изменился. Сверьте поля.",
+                remote = wire.encodeToString(pet),
+            )
         }
     }
     if (op.uncertain) {
@@ -84,8 +104,10 @@ private suspend fun sendPet(api: DiaryApi, op: Operation): Confirmation {
     return Confirmation(pet = saved)
 }
 
-/** The caller has already verified the active pet and strict replay capabilities.
- * Use the pre-attempt state to distinguish a new request from a crashed attempt. */
+/**
+ * The caller has already verified the active pet and strict replay capabilities. Use the
+ * pre-attempt state to distinguish a new request from a crashed attempt.
+ */
 suspend fun deliver(api: DiaryApi, op: Operation, upload: Upload?): Confirmation {
     if (op.kind == Change.PET) return sendPet(api, op)
     val uncertain = op.uncertain || op.phase == Phase.SENDING
@@ -95,13 +117,15 @@ suspend fun deliver(api: DiaryApi, op: Operation, upload: Upload?): Confirmation
         throw ApiProblem(Action.CONFLICT, "Запись удалена на другом устройстве.", 404)
     }
     return when (op.kind) {
-        Change.CREATE, Change.EDIT -> {
+        Change.CREATE,
+        Change.EDIT -> {
             val intended = wire.decodeFromString<Entry>(op.body)
             if (current != null) {
                 if (sameContent(intended, current)) return Confirmation(current)
                 if (op.kind == Change.CREATE || current.version != op.baseVersion) conflict(current)
             }
-            val saved = if (op.kind == Change.CREATE) api.create(intended.creation()).checkedBody()
+            val saved =
+                if (op.kind == Change.CREATE) api.create(intended.creation()).checkedBody()
                 else api.edit(op.target, tag(op.baseVersion), intended.changes()).checkedBody()
             if (!sameContent(intended, saved) || saved.version < 1) conflict(saved)
             Confirmation(saved)
@@ -120,7 +144,8 @@ suspend fun deliver(api: DiaryApi, op: Operation, upload: Upload?): Confirmation
             }
             api.removeFile(id, tag(op.baseVersion)).checkStatus()
             val saved = api.entry(op.target).checkedBody()
-            if (saved.attachments.any { it.id == id } || saved.version <= op.baseVersion) conflict(saved)
+            if (saved.attachments.any { it.id == id } || saved.version <= op.baseVersion)
+                conflict(saved)
             Confirmation(saved)
         }
         Change.PET -> error("Unreachable")

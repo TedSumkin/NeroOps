@@ -12,7 +12,8 @@ import org.junit.runner.RunWith
 class StartupTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun startsWithAnEmptyLogin() {
+    @Test
+    fun startsWithAnEmptyLogin() {
         compose.onNodeWithText("Адрес сервера").assertIsDisplayed()
         compose.onNodeWithText("Логин").assertIsDisplayed()
         compose.onNodeWithText("Пароль").assertIsDisplayed()
