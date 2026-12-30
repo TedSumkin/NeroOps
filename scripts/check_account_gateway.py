@@ -12,6 +12,7 @@ from email import policy
 from email.parser import BytesParser
 from pathlib import Path
 from queue import Queue
+from uuid import uuid4
 
 import httpx
 from aiosmtpd.controller import Controller
@@ -55,7 +56,7 @@ def check(work):
     site = site.replace("/etc/letsencrypt/live/neroops/privkey.pem", str(work / "tls.key"))
     config = work / "nginx.conf"
     config.write_text(
-        "daemon off; pid nginx.pid; error_log logs/error.log; events {} http {\n"
+        "daemon off; pid nginx.pid; error_log logs/error.log warn; events {} http {\n"
         "access_log off; client_body_temp_path scratch/body; proxy_temp_path scratch/proxy;\n"
         "fastcgi_temp_path scratch/fastcgi; scgi_temp_path scratch/scgi;\n"
         "uwsgi_temp_path scratch/uwsgi;\n" + site + "\n}\n"
@@ -119,6 +120,27 @@ def check(work):
                     path = "/api/v1/bootstrap"
                     first = client.get(path, headers=bearer)
                     assert first.status_code == 200
+                    # Exceed Nginx's body buffers to exercise real multipart streaming.
+                    entry = str(uuid4())
+                    body = {
+                        "id": entry,
+                        "pet_id": first.json()["pet"]["id"],
+                        "type": "note",
+                        "occurred_at": "2026-01-01T00:00:00Z",
+                        "payload": {},
+                    }
+                    assert client.post("/api/v1/entries", json=body, headers=bearer).is_success
+                    content = b"private test data" * 64000
+                    upload = client.post(
+                        f"/api/v1/entries/{entry}/attachments",
+                        headers=bearer,
+                        files={"file": ("sample.png", content, "image/png")},
+                    )
+                    assert upload.is_success
+                    assert client.get(upload.json()["url"], headers=bearer).content == content
+                    log = (work / "logs/error.log").read_text()
+                    assert "buffered to a temporary file" not in log
+
                     client.headers.update({"X-NeroOps-Client": "web", "Origin": origin})
                     account = client.post(auth + "login", json=credentials).json()
                     client.headers["X-NeroOps-Account"] = account["id"]
