@@ -1,5 +1,6 @@
-"""Exercise the VPS cutover locally. Never invoke the host sshd, systemd or SSH client."""
+"""Exercise SSH cutover locally. Use isolated sshd -T, without networking or systemd."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -36,7 +37,7 @@ class Sandbox:
         self.active = self.parts / "00-neroops.conf"
         self.state = root / "run"
         self.auth = root / "auth"
-        self.auth.write_text(f"publickey {PUBLIC}\n")
+        self.now = 1_800_000_000_000_000_000
         self.keys = root / "authorized_keys"
         self.keys.write_text(
             f'restrict,command="/sbin/neroops-control" ssh-ed25519 OLD\n{PUBLIC}\n'
@@ -51,6 +52,7 @@ class Sandbox:
         self.script.STATE = self.state
         self.script.KEYS = self.keys
         self.script.run = self.run
+        self.script.time_ns = lambda: self.now
 
     def run(self, *args):
         command = " ".join(args)
@@ -58,6 +60,8 @@ class Sandbox:
         if self.broken and command.startswith(self.broken):
             self.broken = ""
             raise subprocess.CalledProcessError(1, args)
+        if command == "systemctl reload ssh.service":
+            self.now += 1_000_000_000
         if command.startswith("sshd -T"):
             if "-C" in args:
                 return self.policy
@@ -76,6 +80,11 @@ def vps(tmp_path, monkeypatch):
 
 
 def new_login(vps, monkeypatch):
+    vps.now += 1_000_000_000
+    vps.auth.write_text(f"publickey {PUBLIC}\n")
+    os.utime(vps.auth, ns=(vps.now, vps.now))
+    transaction = json.loads((vps.state / "pending").read_text())["id"]
+    monkeypatch.setenv("NEROOPS_SSH_TX", transaction)
     monkeypatch.setenv("SSH_CONNECTION", LOGIN.replace("45678", "45679"))
     monkeypatch.setenv("SSH_USER_AUTH", str(vps.auth))
 
@@ -110,6 +119,7 @@ def test_fresh_login_with_same_key_commits_and_ignores_late_rollback(vps, monkey
     assert "AuthenticationMethods publickey" in vps.active.read_text()
     assert "Include" not in vps.active.read_text()
     assert "ExposeAuthInfo" not in vps.active.read_text()
+    assert "NEROOPS_SSH_TX" not in vps.active.read_text()
     assert vps.commands.count("systemctl reload ssh.service") == 2
     assert vps.commands[-1].startswith("systemctl stop neroops-ssh-rollback")
     vps.execute("rollback")
@@ -126,6 +136,8 @@ def test_no_commit_without_separate_public_key_login(vps, monkeypatch, error):
         vps.auth.write_text("password\n")
     if error == "other_key":
         vps.auth.write_text("publickey ssh-ed25519 AAAA-other\n")
+    if error in ("password", "other_key"):
+        os.utime(vps.auth, ns=(vps.now, vps.now))
     if error == "missing_auth":
         monkeypatch.delenv("SSH_USER_AUTH")
     with pytest.raises(RuntimeError):
@@ -310,7 +322,48 @@ def test_openssh_parses_temporary_policy_and_boot_fallback(vps, tmp_path):
         assert "authenticationmethods publickey" in before
         assert "passwordauthentication no" in before
         assert "exposeauthinfo yes" in before
+        tx = json.loads((vps.state / "pending").read_text())["id"]
+        assert f"setenv NEROOPS_SSH_TX={tx}" in before
         vps.state.rename(tmp_path / "previous-boot")
         assert "passwordauthentication yes" in effective()
     finally:
         host.unlink()
+
+
+def test_login_from_rolled_back_attempt_cannot_confirm_next_cutover(vps, monkeypatch):
+    vps.execute("apply")
+    new_login(vps, monkeypatch)
+    vps.execute("rollback")
+    with monkeypatch.context() as other:
+        other.setenv("SSH_CONNECTION", LOGIN.replace("45678", "45680"))
+        other.delenv("SSH_USER_AUTH")
+        other.delenv("NEROOPS_SSH_TX")
+        vps.execute("apply")
+    with pytest.raises(RuntimeError):
+        vps.execute("confirm")
+    assert "Include " in vps.active.read_text()
+    assert not any(cmd.startswith("systemctl stop ") for cmd in vps.commands)
+    vps.execute("rollback")
+    assert not vps.active.exists()
+
+
+@pytest.mark.parametrize("error", ["before", "equal", "future", "no_reload", "wrong_tx"])
+def test_require_proof_of_login_after_current_reload(vps, monkeypatch, error):
+    vps.execute("apply")
+    reloaded = vps.now
+    new_login(vps, monkeypatch)
+    if error == "no_reload":
+        pending = vps.state / "pending"
+        state = json.loads(pending.read_text())
+        state.pop("reloaded_ns", None)
+        pending.write_text(json.dumps(state))
+    elif error == "wrong_tx":
+        monkeypatch.setenv("NEROOPS_SSH_TX", "old")
+    else:
+        stamp = {"before": reloaded - 1, "equal": reloaded, "future": vps.now + 1}[error]
+        os.utime(vps.auth, ns=(stamp, stamp))
+    with pytest.raises(RuntimeError):
+        vps.execute("confirm")
+    assert not any(cmd.startswith("systemctl stop ") for cmd in vps.commands)
+    vps.execute("rollback")
+    assert not vps.active.exists()

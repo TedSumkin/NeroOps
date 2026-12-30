@@ -35,13 +35,27 @@ ip=192.0.2.28
 dir="$HOME/.config/neroops/vps-admin"
 mkdir -p "$dir"
 chmod 700 "$dir"
-key="$dir/id_ed25519"
+key="$dir/admin_ed25519"
 hosts="$dir/known_hosts"
 test -e "$key" || ssh-keygen -t ed25519 -a 100 -f "$key" -C neroops-admin
 chmod 600 "$key"
 ssh-add -t 1h "$key"
 ssh-keygen -lf "$key.pub"
 ~~~
+
+На настроенном Маке административный ключ лежит в
+`~/.config/neroops/vps-admin/admin_ed25519`. Для проверки существующего
+профиля `neroops-admin` и отдельного входа используйте локальный конфиг.
+
+~~~sh
+ssh -F "$dir/ssh_config" -G neroops-admin
+ssh -F "$dir/ssh_config" -o ControlPath=none -o BatchMode=yes \
+    -o PreferredAuthentications=publickey -o IdentitiesOnly=yes \
+    -o StrictHostKeyChecking=yes neroops-admin id
+~~~
+
+Сверьте `hostname`, `identityfile` и `userknownhostsfile` с переменными
+`ip`, `key` и `hosts`. Скрипт переключения получает эти значения явно.
 
 Для `$hosts` используйте доверенную запись сервера с этим IP.
 При первой настройке через проверенную консоль сервера получите
@@ -61,14 +75,14 @@ ssh-keygen -lf "$key.pub"
 
 ~~~sh
 cd /root/neroops-setup
-ssh-keygen -lf id_ed25519.pub
+ssh-keygen -lf admin_ed25519.pub
 install -m 0700 -o root -g root neroops-ssh /usr/local/sbin/neroops-ssh
 install -d -m 0700 /root/.ssh
 auth=/root/.ssh/authorized_keys
 touch "$auth"
 chmod 600 "$auth"
-pub=$(cat id_ed25519.pub)
-blob=$(awk 'NR==1 {print $2}' id_ed25519.pub)
+pub=$(cat admin_ed25519.pub)
+blob=$(awk 'NR==1 {print $2}' admin_ed25519.pub)
 if [ -n "$blob" ] && ! grep -Fq -- "$blob" "$auth"; then
     printf '\n%s\n' "$pub" >> "$auth"
 fi
@@ -114,8 +128,14 @@ ssh -F /dev/null -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes \
 пустой Include. До подтверждения не меняйте конфигурацию и саму утилиту.
 
 Для подтверждения sshd передаёт через `ExposeAuthInfo` сведения о методе входа
-и публичном ключе. Сервер проверяет их и смену подключения, заменяет временное
-правило на постоянное, снова проверяет правила и перечитывает конфигурацию.
+и публичном ключе. После успешного перечитывания конфигурации `apply`
+сохраняет время завершения. При `confirm` сервер проверяет смену подключения,
+ключ и идентификатор попытки, который временная настройка `SetEnv` передала
+новому сеансу. Время записи файла `SSH_USER_AUTH` должно быть строго позже
+этой отметки и не позже текущего времени сервера. Старый сеанс или сомнительная
+временная отметка оставляют таймер отката активным. Повторите `confirm`
+через новое соединение до истечения пяти минут. При успешной проверке сервер
+заменяет временное правило на постоянное и перечитывает конфигурацию.
 Уже подтверждённую политику таймер и команда `rollback` не отменяют.
 
 При потере ключа войдите через консоль провайдера, добавьте новый проверенный

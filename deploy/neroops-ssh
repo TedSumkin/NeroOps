@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import sys
 from pathlib import Path
+from time import time_ns
 
 CONFIG = Path("/etc/ssh/sshd_config")
 STATE = Path("/run/neroops-ssh")
@@ -133,12 +134,15 @@ def change_policy(action, key, transaction):
             tx,
         )
         run("systemctl", "is-active", "--quiet", timer + ".timer")
-        write_file(pending, json.dumps({"id": tx, "key": key, "connection": connection}))
+        state = {"id": tx, "key": key, "connection": connection}
+        write_file(pending, json.dumps(state))
         try:
-            write_file(policy, POLICY + "ExposeAuthInfo yes\n")
+            write_file(policy, POLICY + f"ExposeAuthInfo yes\nSetEnv NEROOPS_SSH_TX={tx}\n")
             write_file(dropin, temporary)
             check_effective(connection, staging=True)
             run("systemctl", "reload", "ssh.service")
+            state["reloaded_ns"] = time_ns()
+            write_file(pending, json.dumps(state))
         except Exception:
             restore()
             raise
@@ -147,10 +151,17 @@ def change_policy(action, key, transaction):
 
     require(state and state["connection"] != connection, "A new SSH connection is required")
     auth = os.environ.get("SSH_USER_AUTH")
-    require(
-        auth and key == state["key"] and Path(auth).read_text().strip() == "publickey " + key,
-        "Cannot confirm login with the specified admin key",
-    )
+    require(auth and key == state["key"], "Missing SSH login or wrong admin key")
+    # A different connection might still belong to a previous, rolled-back attempt.
+    reloaded = state.get("reloaded_ns")
+    with Path(auth).open() as proof:
+        require(
+            os.environ.get("NEROOPS_SSH_TX") == state["id"]
+            and isinstance(reloaded, int)
+            and 0 < reloaded < os.fstat(proof.fileno()).st_mtime_ns <= time_ns()
+            and proof.read().strip() == "publickey " + key,
+            "Open a fresh admin key connection after the current SSH reload",
+        )
     require(dropin.read_text() == temporary, "Temporary policy changed")
     check_effective(connection, staging=True)
     if action == "confirm":
