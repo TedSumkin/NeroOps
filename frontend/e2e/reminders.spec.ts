@@ -52,7 +52,7 @@ test("a missed reminder survives reload and records medication only after explic
   await button(page, "Закрыть").click();
   expect(writes).toHaveLength(0);
   await button(page, "Записать приём").click();
-  await page.getByLabel("Доза").fill("1");
+  await page.getByLabel("Доза", {exact:true}).fill("1");
   await page.getByLabel("Единица").selectOption("mg");
   await button(page, "Записать").click();
   await expect.poll(() => writes.length).toBe(1);
@@ -104,4 +104,15 @@ test("a due reminder notifies once across tabs without the drug name", async ({ 
   await page.clock.fastForward("00:02:00");
   expect(shown).toHaveLength(1);
   expect(shown[0]).not.toContain("Пример");
+});
+
+test("denied notification permission leaves a visible in-app fallback", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(window, "Notification", {
+    value: { permission: "denied" },
+  }));
+  await setup(page);
+  await expect(page.getByText(/Уведомления запрещены/)).toBeVisible();
+  await button(page, "Сохранить напоминание").click();
+  await page.clock.fastForward("01:00:00");
+  await expect(button(page, "Записать приём")).toBeVisible();
 });

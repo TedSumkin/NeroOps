@@ -61,3 +61,14 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(loadShellResource(request));
 });
 
+
+self.addEventListener("notificationclick", (event) => {
+  if (!event.notification.tag.startsWith("neroops-reminder-")) return;
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const home = windows.find((client) => new URL(client.url).pathname === "/");
+    if (home) return home.focus();
+    return self.clients.openWindow("/");
+  })());
+});

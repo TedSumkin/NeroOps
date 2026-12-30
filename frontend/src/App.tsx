@@ -1,3 +1,4 @@
+import { MedicationReminders, useReminders, type Dose } from "./MedicationReminders";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   checkHealth,
@@ -331,6 +332,7 @@ function EntryFieldControl({
 }
 
 function EntryForm({
+  initialDose,
   pet,
   initialType,
   editing,
@@ -338,10 +340,11 @@ function EntryForm({
   onSaved,
 }: {
   pet: Pet;
+  initialDose?: Dose;
   initialType: EntryType;
   editing?: Entry;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (recorded?: Dose) => void;
 }) {
   const [type, setType] = useState<EntryType>(editing?.type ?? initialType);
   const [occurredAt, setOccurredAt] = useState(
@@ -356,7 +359,9 @@ function EntryForm({
       ]),
     ), [editing],
   );
-  const [values, setValues] = useState(initialValues);
+  const [values, setValues] = useState<Record<string, string>>(
+    initialDose ? { name: initialDose.item.name } : initialValues,
+  );
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -430,7 +435,7 @@ function EntryForm({
           status: "pending",
         });
       }
-      onSaved();
+      onSaved(type === "medication" && values.name?.trim() === initialDose?.item.name ? initialDose : undefined);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Не удалось сохранить запись");
     } finally {
@@ -517,11 +522,13 @@ function EntryForm({
 }
 
 function TodayView({
+  reminders,
   entries,
   onAdd,
   petId,
   onWalkSaved,
 }: {
+  reminders: React.ReactNode;
   petId: string;
   onWalkSaved: () => void;
   entries: Entry[];
@@ -553,6 +560,7 @@ function TodayView({
       </section>
 
       <WalkTimer key={petId} petId={petId} onSaved={onWalkSaved} />
+      {reminders}
       <QuickActions onSelect={onAdd} />
 
       <section>
@@ -1036,6 +1044,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("today");
   const [pet, setPet] = useState<Pet>();
   const [entries, setEntries] = useState<Entry[]>([]);
+  const schedule = useReminders(pet?.id);
+  const [dose, setDose] = useState<Dose>();
   const [formType, setFormType] = useState<EntryType>();
   const [editing, setEditing] = useState<Entry>();
   const [review, setReview] = useState<Entry>();
@@ -1131,6 +1141,7 @@ export default function App() {
   }, []);
 
   const closeForm = () => {
+    setDose(undefined);
     setReview(undefined);
     setFormType(undefined);
     setEditing(undefined);
@@ -1183,7 +1194,10 @@ export default function App() {
   return (
     <div className="app-shell">
       <Header pet={pet} pendingCount={pendingCount} online={online} onSync={synchronize} />
-      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} petId={pet.id} onWalkSaved={walkSaved} />}
+      {tab === "today" && <TodayView entries={entries} onAdd={setFormType} petId={pet.id} onWalkSaved={walkSaved}
+        reminders={<MedicationReminders key={"reminders-" + pet.id} schedule={schedule} record={item => {
+          setDose(item); setFormType("medication");
+        }} />} />}
       {tab === "history" && (
         <HistoryView
           entries={entries}
@@ -1205,10 +1219,14 @@ export default function App() {
       {formType && (
         <EntryForm
           editing={editing}
+          initialDose={dose}
           initialType={formType}
           pet={pet}
           onClose={closeForm}
-          onSaved={saved}
+          onSaved={recorded => {
+            if (recorded) void schedule.handle(recorded);
+            void saved();
+          }}
         />
       )}
     </div>
