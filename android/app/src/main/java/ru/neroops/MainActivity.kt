@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                         screen.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
-                        profile == null || auth.show -> LoginScreen(profile, screen.pending, auth.busy,
+                        profile == null || auth.show -> LoginScreen(profile, screen.pending + screen.others, auth.busy,
                             auth.error, if (profile == null) null else model::stay, model::connect)
                         else -> key(profile.session) { DiaryScreen(profile, screen, model) }
                     }
@@ -87,7 +87,7 @@ data class DiaryState(
 class DiaryViewModel(application: Application) : DiaryActions(application) {
     val login = MutableStateFlow(LoginState())
     val state = dao.watchActive().flatMapLatest { p ->
-        if (p == null) flowOf(DiaryState())
+        if (p == null) dao.watchOtherPending("").map { count -> DiaryState(others = count) }
         else combine(dao.watchEntries(p.id), dao.watchOps(p.id), dao.watchFiles(p.id),
             dao.watchOtherPending(p.id)) { rows, ops, files, others ->
             DiaryState(false, p, rows.map { it.entry() }, ops, files, others)
@@ -95,6 +95,20 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, DiaryState(loading = true))
 
     fun stay() { login.value = LoginState() }
+
+    fun signOut(p: Profile) = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            // Invalidate the session first so a delayed response cannot
+            // resurrect credentials or mark the next session's work as sent.
+            store.update(p) { it.copy(active = false, secret = null, halted = true, session = freshId()) }
+            SyncWork.pause(app, p.id)
+            Vault.forget(p.id)
+        } catch (_: StaleSession) {
+            return@launch
+        } catch (_: Exception) {
+            login.value = LoginState(show = true, error = "Выход не завершён. Проверьте хранилище устройства.")
+        }
+    }
 
     fun refresh() = viewModelScope.launch(Dispatchers.IO) {
         app.ready.await()

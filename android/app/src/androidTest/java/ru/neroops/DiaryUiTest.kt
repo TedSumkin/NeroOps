@@ -18,6 +18,43 @@ class DiaryUiTest {
         compose.waitUntil(20_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun signOutErasesAccessButKeepsTheOfflineQueue() {
+        val app = compose.activity.application as NeroApp
+        val store = app.store
+        val item = note()
+        val login = freshId()
+        val id = profileKey(STAND_ORIGIN, login, petId)
+        val cipher = Vault.seal(id, "synthetic")
+        val profile = Profile.from(STAND_ORIGIN, login, cipher, diary()).copy(halted = true)
+        try {
+            runBlocking {
+                app.ready.await()
+                store.activate(profile, diary())
+                store.create(id, item)
+            }
+            waitFor("Профиль")
+            compose.onNodeWithText("Профиль").performClick()
+            compose.onNodeWithText("Выйти на этом устройстве").performScrollTo().performClick()
+            compose.onNode(hasText("Выйти") and hasAnyAncestor(isDialog())).performClick()
+            waitFor("Адрес сервера")
+            compose.onNodeWithText("В очереди на телефоне", substring = true).assertExists()
+            runBlocking {
+                Assert.assertNull(store.dao.active())
+                Assert.assertNull(store.dao.profile(id)?.secret)
+                Assert.assertEquals(item.id, store.dao.operations(id).single().target)
+                Assert.assertEquals(item, store.dao.row(id, item.id)?.entry())
+            }
+            Assert.assertTrue(runCatching { Vault.open(id, cipher) }.isFailure)
+        } finally {
+            runBlocking {
+                store.dao.pauseAll()
+                store.dao.removeGroup(id, item.id)
+                store.dao.removeEntry(id, item.id)
+                Vault.forget(id)
+            }
+        }
+    }
+
     @Test fun logsInAndCreatesAnEntryThroughNativeScreens() {
         val password = standPassword()
         val app = compose.activity.application as NeroApp

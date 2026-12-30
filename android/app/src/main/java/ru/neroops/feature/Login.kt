@@ -1,5 +1,7 @@
 package ru.neroops.feature
 
+import androidx.activity.compose.BackHandler
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -28,6 +30,7 @@ import ru.neroops.data.local.Profile
     var login by rememberSaveable(profile?.id) { mutableStateOf(profile?.login.orEmpty()) }
     // Password text must not enter saved state or the IME's learning dictionary.
     var password by remember { mutableStateOf("") }
+    BackHandler(enabled = busy || onCancel != null) { if (!busy) onCancel?.invoke() }
     Column(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = 22.dp),

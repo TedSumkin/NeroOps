@@ -130,7 +130,16 @@ private enum class Tab(val title: String, val icon: ImageVector) {
     val petOp = state.operations.firstOrNull { it.target == PET_TARGET }
     val scope = rememberCoroutineScope()
     var accept by remember { mutableStateOf(false) }
+    var signingOut by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    if (signingOut) ConfirmDialog(
+        "Выйти из дневника?",
+        "Пароль этого профиля будет удалён с телефона. Записи и очередь останутся. Для отправки войдите в тот же дневник.",
+        "Выйти", { signingOut = false },
+    ) {
+        signingOut = false
+        model.signOut(p)
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 17.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ScreenTitle("Профиль")
@@ -179,6 +188,7 @@ private enum class Tab(val title: String, val icon: ImageVector) {
             }
             if (state.others > 0) Hint("В других профилях осталось неотправленных событий — ${state.others}")
             OutlinedButton(onClick = login) { Text("Войти или сменить профиль") }
+            TextButton(onClick = { signingOut = true }) { Text("Выйти на этом устройстве") }
         }
         ExportCard(p, state.pending, model)
         Hint("NeroOps ${BuildConfig.VERSION_NAME} · ${BuildConfig.VERSION_CODE}")

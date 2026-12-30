@@ -44,6 +44,10 @@ import ru.neroops.data.remote.*
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(text, style = MaterialTheme.typography.bodySmall)
+            if (p.blockedUntil > System.currentTimeMillis()) {
+                val whenReady = p.local(p.blockedUntil).format(DateTimeFormatter.ofPattern("dd.MM · HH:mm:ss"))
+                Hint("Следующая попытка не раньше $whenReady")
+            }
             if (p.lastFull == null && (p.message != null || state.pending > 0)) Hint("Неполная история")
         }
         if (p.halted) TextButton(onClick = if (needsLogin) signIn else sync) {

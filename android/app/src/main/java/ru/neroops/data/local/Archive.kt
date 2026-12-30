@@ -1,5 +1,6 @@
 package ru.neroops.data.local
 
+import android.os.StatFs
 import java.io.*
 import ru.neroops.data.remote.eventInstant
 import java.util.zip.CRC32
@@ -115,19 +116,21 @@ suspend fun downloadArchive(folder: File, api: DiaryApi, petId: String): File {
     val temporary = File.createTempFile("diary-", ".zip", folder)
     try {
         api.export().checkedBody().use { response ->
-            val reserve = 8L * 1024 * 1024
+            // Use immediately available space. Downloading a diary must not
+            // require the OS to evict other applications' caches.
+            fun availableBytes() = StatFs(folder.absolutePath).availableBytes - 8L * 1024 * 1024
             val length = response.contentLength()
-            require(folder.usableSpace - reserve > maxOf(0L, length)) { "Недостаточно места для архива" }
+            var available = availableBytes()
+            require(available > maxOf(0L, length)) { "Недостаточно места для архива" }
             val input = response.byteStream()
             FileOutputStream(temporary).use { out ->
                 val buffer = ByteArray(128 * 1024)
                 var total = 0L
-                var available = folder.usableSpace - reserve
                 while (true) {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     val n = input.read(buffer)
                     if (n == -1) break
-                    if (available < n) available = folder.usableSpace - reserve
+                    if (available < n) available = availableBytes()
                     require(available >= n) { "Недостаточно места для архива" }
                     out.write(buffer, 0, n)
                     total += n

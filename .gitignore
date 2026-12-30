@@ -17,7 +17,8 @@ frontend/vite.config.js
 frontend/vite.config.d.ts
 frontend/playwright-report/
 frontend/test-results/
-/data/
+data/
+!android/app/src/**/ru/neroops/data/
 backups/
 logs/
 android/.gradle/
@@ -27,6 +28,12 @@ android/local.properties
 android/.idea/
 *.iml
 *.jks
+*.p12
+*.pfx
+android-signing.properties
+*.pem
+*.key
+stand.txt
 *.keystore
 *.apk
 *.aab

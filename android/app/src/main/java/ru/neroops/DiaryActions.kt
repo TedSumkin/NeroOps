@@ -32,6 +32,7 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
 
     suspend fun session(p: Profile): DiaryApi = withContext(Dispatchers.IO) {
         val current = store.current(p)
+        if (current.blockedUntil > System.currentTimeMillis()) throw ApiProblem(Action.RETRY, RATE_LIMITED, 429)
         val password = try {
             Vault.open(p.id, requireNotNull(current.secret))
         } catch (_: Exception) {
