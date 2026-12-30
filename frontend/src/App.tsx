@@ -665,6 +665,36 @@ const reportChange = new Intl.NumberFormat("ru-RU", {
   signDisplay: "exceptZero",
 });
 
+function missingDayLabel(days: number, recorded?: number): string {
+  if (!Number.isInteger(days) || days <= 0 || recorded === undefined
+    || !Number.isInteger(recorded) || recorded < 0 || recorded > days) return "Нет данных";
+  return `${days - recorded} из ${days}`;
+}
+
+function MissingDays({ summary, report }: { summary: Summary; report?: HealthReport }) {
+  // ISO dates are parsed in UTC, so a change of local offset cannot shorten a calendar day.
+  const days = (Date.parse(summary.to_date) - Date.parse(summary.from_date)) / 86_400_000 + 1;
+  const current = report?.recorded_days?.current ?? summary.daily_counts.length;
+  const previous = report?.recorded_days?.previous;
+  return (
+    <section aria-labelledby="missing-days">
+      <div className="section-heading">
+        <h2 id="missing-days">Дни без записей</h2>
+      </div>
+      <div className="report-list">
+        <div>
+          <span>Выбранный период</span>
+          <strong>{missingDayLabel(days, current)}</strong>
+        </div>
+        <div>
+          <span>Прошлый период</span>
+          <strong>{missingDayLabel(report?.comparison.previous.period_days ?? days, previous)}</strong>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function HealthMetrics({ report, canCompare }: { report: HealthReport; canCompare: boolean }) {
   const { comparison, recorded_days: recorded } = report;
   const { current, previous, symptom_free_day_share, symptom_episodes_per_7_days } = comparison;
@@ -850,6 +880,9 @@ function ReportView({ entries, online }: { entries: Entry[]; online: boolean }) 
         <strong>{summary.total_entries}</strong>
         <span>наблюдений за период</span>
       </section>
+      {validRange && (remote || !useServer || summaryError) && (
+        <MissingDays summary={summary} report={healthReport} />
+      )}
       {healthReport && (noRecords
         ? <EmptyState text="За выбранный период записей нет. По пропускам нельзя судить о самочувствии." />
         : <HealthMetrics report={healthReport} canCompare={canCompare} />

@@ -44,6 +44,20 @@ private val metricLabels =
             "walk_quality" to "Качество прогулки",
         )
 
+private fun missingDayLabel(days: Int, recorded: Int?): String =
+    missingDayCount(days, recorded)?.let { "$it из $days" } ?: "Нет данных"
+
+@Composable
+private fun MissingDays(summary: Summary, days: Int, report: Report?) {
+    val current = report?.recorded_days?.current ?: summary.daily_counts.size
+    val previousDays = report?.comparison?.previous?.period_days ?: days
+    SheetCard {
+        Text("Дни без записей", style = MaterialTheme.typography.titleMedium)
+        RowValue("Выбранный период", missingDayLabel(days, current))
+        RowValue("Прошлый период", missingDayLabel(previousDays, report?.recorded_days?.previous))
+    }
+}
+
 @Composable
 private fun SummaryCards(
     summary: Summary,
@@ -75,6 +89,7 @@ private fun SummaryCards(
             )
         }
     }
+    MissingDays(summary, totalDays.toInt(), report)
     if (summary.symptom_counts.isNotEmpty())
         SheetCard {
             Text("Эпизоды по категориям", style = MaterialTheme.typography.titleMedium)
@@ -285,9 +300,10 @@ fun ReportsScreen(p: Profile, state: DiaryState, today: LocalDate, model: DiaryV
                     RowValue("Записей на момент загрузки", archived.total_entries.toString())
                     data.analysis?.let {
                         val saved = wire.decodeFromString<Report>(it)
-                        if (archived.matchesCoverage(saved.recorded_days))
+                        if (archived.matchesCoverage(saved.recorded_days)) {
+                            MissingDays(archived, days.toInt(), saved)
                             HealthCards(saved, archived)
-                        else Hint("Данные изменились. Обновите отчёт для сравнения.")
+                        } else Hint("Данные изменились. Обновите отчёт для сравнения.")
                     }
                 }
             if (summary.weight_series.isNotEmpty())
