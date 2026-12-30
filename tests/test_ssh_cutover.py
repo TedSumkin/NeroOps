@@ -1,0 +1,228 @@
+"""Exercise the VPS cutover locally. Never invoke the host sshd, systemd or SSH client."""
+
+import os
+import runpy
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PUBLIC = "ssh-ed25519 AAAA-test-key"
+LOGIN = "192.0.2.17 45678 192.0.2.28 22"
+POLICY = """\
+authenticationmethods publickey
+pubkeyauthentication yes
+passwordauthentication no
+kbdinteractiveauthentication no
+permitrootlogin without-password
+permitemptypasswords no
+exposeauthinfo yes
+"""
+
+
+class Sandbox:
+    def __init__(self, root):
+        self.config = root / "sshd_config"
+        self.config.write_text(
+            "Include /etc/ssh/sshd_config.d/*.conf\nPasswordAuthentication yes\n"
+        )
+        self.parts = root / "sshd_config.d"
+        self.parts.mkdir()
+        self.cloud = self.parts / "50-cloud-init.conf"
+        self.cloud.write_text("PasswordAuthentication yes\n")
+        self.active = self.parts / "00-neroops.conf"
+        self.state = root / "run"
+        self.auth = root / "auth"
+        self.auth.write_text(f"publickey {PUBLIC}\n")
+        self.commands = []
+        self.policy = POLICY
+        self.broken = ""
+        self.script = runpy.run_path(str(ROOT / "deploy/neroops-ssh"))
+        self.script["execute"].__globals__.update(
+            CONFIG=self.config, STATE=self.state, run=self.run
+        )
+
+    def run(self, *args):
+        command = " ".join(args)
+        self.commands.append(command)
+        if self.broken and command.startswith(self.broken):
+            self.broken = ""
+            raise subprocess.CalledProcessError(1, args)
+        if command.startswith("sshd -T"):
+            if "-C" in args:
+                return self.policy
+            return POLICY
+        return ""
+
+    def execute(self, action):
+        self.script["execute"](action, PUBLIC)
+
+
+@pytest.fixture
+def vps(tmp_path, monkeypatch):
+    monkeypatch.setenv("SSH_CONNECTION", LOGIN)
+    monkeypatch.delenv("SSH_USER_AUTH", raising=False)
+    return Sandbox(tmp_path)
+
+
+def new_login(vps, monkeypatch):
+    monkeypatch.setenv("SSH_CONNECTION", LOGIN.replace("45678", "45679"))
+    monkeypatch.setenv("SSH_USER_AUTH", str(vps.auth))
+
+
+def test_temporary_policy_with_independent_timer_before_reload(vps):
+    vps.execute("apply")
+    timer = next(command for command in vps.commands if command.startswith("systemd-run "))
+    assert "--on-active=5min" in timer and "neroops-ssh rollback" in timer
+    assert vps.commands.index(timer) < vps.commands.index("systemctl reload ssh.service")
+    assert "sshd -t" in vps.commands
+    assert "sshd -T" in vps.commands
+    assert any("sshd -T -C user=root,addr=192.0.2.17," in cmd for cmd in vps.commands)
+    assert "Include " in vps.active.read_text() and str(vps.state) in vps.active.read_text()
+    policy = (vps.state / "policy.conf").read_text()
+    for line in (
+        "PasswordAuthentication no",
+        "KbdInteractiveAuthentication no",
+        "AuthenticationMethods publickey",
+        "PubkeyAuthentication yes",
+        "PermitRootLogin prohibit-password",
+        "ExposeAuthInfo yes",
+    ):
+        assert line in policy.splitlines()
+    assert not any(cmd.startswith("systemctl stop ") for cmd in vps.commands)
+    assert vps.cloud.read_text() == "PasswordAuthentication yes\n"
+
+
+def test_fresh_login_with_same_key_commits_and_ignores_late_rollback(vps, monkeypatch):
+    vps.execute("apply")
+    new_login(vps, monkeypatch)
+    vps.execute("confirm")
+    assert "AuthenticationMethods publickey" in vps.active.read_text()
+    assert "Include" not in vps.active.read_text()
+    assert "ExposeAuthInfo" not in vps.active.read_text()
+    assert vps.commands.count("systemctl reload ssh.service") == 2
+    assert vps.commands[-1].startswith("systemctl stop neroops-ssh-rollback")
+    vps.execute("rollback")
+    assert "AuthenticationMethods publickey" in vps.active.read_text()
+
+
+@pytest.mark.parametrize("error", ["old_connection", "password", "other_key", "missing_auth"])
+def test_no_commit_without_separate_public_key_login(vps, monkeypatch, error):
+    vps.execute("apply")
+    new_login(vps, monkeypatch)
+    if error == "old_connection":
+        monkeypatch.setenv("SSH_CONNECTION", LOGIN)
+    if error == "password":
+        vps.auth.write_text("password\n")
+    if error == "other_key":
+        vps.auth.write_text("publickey ssh-ed25519 AAAA-other\n")
+    if error == "missing_auth":
+        monkeypatch.delenv("SSH_USER_AUTH")
+    with pytest.raises(RuntimeError):
+        vps.execute("confirm")
+    assert not any(cmd.startswith("systemctl stop ") for cmd in vps.commands)
+    monkeypatch.delenv("SSH_CONNECTION")
+    vps.execute("rollback")
+    assert not vps.active.exists()
+    assert vps.commands.count("systemctl reload ssh.service") == 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "systemd-run",
+        "systemctl is-active --quiet neroops-ssh",
+        "sshd -T",
+        "systemctl reload ssh.service",
+    ],
+)
+def test_failed_apply_restores_files(vps, failure):
+    vps.broken = failure
+    with pytest.raises(subprocess.CalledProcessError):
+        vps.execute("apply")
+    assert not vps.active.exists()
+    assert vps.cloud.read_text() == "PasswordAuthentication yes\n"
+    if failure.startswith("system"):
+        assert vps.commands.count("systemctl reload ssh.service") == (
+            2 if "reload" in failure else 0
+        )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "mATch User guest",
+        "Include /some/other/config",
+        "include=/elsewhere/*",
+        " Match Address 198.51.100.0/24",
+    ],
+)
+def test_unchecked_match_or_nested_include_prevents_change(vps, line):
+    vps.cloud.write_text(f"{line}\nPasswordAuthentication yes\n")
+    with pytest.raises(RuntimeError):
+        vps.execute("apply")
+    assert not vps.active.exists()
+    assert not any(cmd.startswith("systemd-run") for cmd in vps.commands)
+
+
+def test_existing_dropin_not_replaced(vps):
+    vps.active.write_text("# existing settings\n")
+    with pytest.raises(RuntimeError):
+        vps.execute("apply")
+    assert vps.active.read_text() == "# existing settings\n"
+
+
+def test_effective_password_override_rejected(vps):
+    vps.policy = POLICY.replace("passwordauthentication no", "passwordauthentication yes")
+    with pytest.raises(RuntimeError):
+        vps.execute("apply")
+    assert not vps.active.exists()
+
+
+def test_failed_commit_reload_restores_previous_access(vps, monkeypatch):
+    vps.execute("apply")
+    new_login(vps, monkeypatch)
+    vps.broken = "systemctl reload ssh.service"
+    with pytest.raises(subprocess.CalledProcessError):
+        vps.execute("confirm")
+    assert not vps.active.exists()
+    assert vps.commands.count("systemctl reload ssh.service") == 3
+
+
+@pytest.mark.parametrize("action", ["apply", "confirm"])
+def test_client_uses_new_connections_and_a_single_pinned_key(tmp_path, action):
+    ssh = tmp_path / "ssh"
+    ssh.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\ncat\n')
+    ssh.chmod(0o700)
+    identity = tmp_path / "test"
+    identity.write_text("fake")
+    identity.with_suffix(".pub").write_text(f"{PUBLIC} test\n")
+    known = tmp_path / "known_hosts"
+    known.write_text("fake")
+    result = subprocess.run(
+        [ROOT / "scripts/vps-ssh.sh", "192.0.2.28", identity, known, action],
+        env={"PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    args = result.stdout.splitlines()
+    assert args[:2] == ["-F", "/dev/null"]
+    assert args[args.index("-i") + 1] == str(identity)
+    assert f"UserKnownHostsFile={known}" in args
+    for setting in (
+        "ControlPath=none",
+        "IdentitiesOnly=yes",
+        "PasswordAuthentication=no",
+        "PreferredAuthentications=publickey",
+        "StrictHostKeyChecking=yes",
+        "BatchMode=yes",
+        "GlobalKnownHostsFile=/dev/null",
+    ):
+        assert setting in args
+    assert args[-3:] == [
+        "root@192.0.2.28",
+        f"/usr/local/sbin/neroops-ssh {action}",
+        f"{PUBLIC} test",
+    ]
