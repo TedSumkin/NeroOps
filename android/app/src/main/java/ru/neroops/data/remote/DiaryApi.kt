@@ -148,7 +148,14 @@ fun service(
     login: String,
     password: String,
     http: OkHttpClient = defaults,
-    bearer: Boolean = false,
+): DiaryApi = service(address, login, password, http, bearer = false)
+
+fun service(
+    address: String,
+    login: String,
+    password: String,
+    http: OkHttpClient = defaults,
+    bearer: Boolean,
 ): DiaryApi {
     require(login.isNotBlank() && ':' !in login && login.none { it.isISOControl() })
     require(password.isNotEmpty())

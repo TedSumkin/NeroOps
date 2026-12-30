@@ -15,11 +15,24 @@ class AccountTest {
     fun releaseUpgradeDriverLinksToLegacyServiceAndItsDefaultArgumentBridge() {
         // The same androidTestRelease driver runs before and after the update.
         val api = Class.forName("ru.neroops.data.remote.DiaryApiKt")
-        val args = arrayOf(String::class.java, String::class.java, String::class.java, OkHttpClient::class.java)
+        val args =
+            arrayOf(
+                String::class.java,
+                String::class.java,
+                String::class.java,
+                OkHttpClient::class.java,
+            )
         assertEquals(DiaryApi::class.java, api.getMethod("service", *args).returnType)
-        assertEquals(DiaryApi::class.java, api.getMethod(
-            "service\$default", *args, Integer.TYPE, Any::class.java
-        ).returnType)
+        assertEquals(
+            DiaryApi::class.java,
+            api.getMethod(
+                    "service\$default",
+                    *args,
+                    Integer.TYPE,
+                    Any::class.java,
+                )
+                .returnType,
+        )
     }
 
     @Test
