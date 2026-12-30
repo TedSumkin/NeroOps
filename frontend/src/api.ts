@@ -1,4 +1,5 @@
 import { diaryFetch } from "./session";
+import { validDiaryZone } from "./utils";
 import { cacheEntries, completeQueueItem, getCachedEntries, getQueue, setMeta, updateQueue } from "./db";
 import type { Bootstrap, Entry, HealthReport, Pet, QueueItem, Summary } from "./types";
 
@@ -46,6 +47,7 @@ export async function fetchBootstrap(): Promise<Bootstrap> {
   await Promise.all([
     cacheEntries(bootstrap.recent_entries),
     setMeta("pet", bootstrap.pet),
+    setMeta("timezone", validDiaryZone(bootstrap.timezone) ?? null),
     setMeta("entry_types", bootstrap.entry_types),
   ]);
   return bootstrap;
