@@ -1,5 +1,6 @@
 package ru.neroops
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,6 +15,49 @@ import ru.neroops.reminders.*
 @RunWith(AndroidJUnit4::class)
 class MedicationReminderTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun twoSaveClicksBeforeRecompositionCreateOneReminder() {
+        Assume.assumeTrue(BuildConfig.SERVER_ADDRESS == STAND_ORIGIN)
+        val app = compose.activity.application as NeroApp
+        val login = freshId()
+        val id = profileKey(STAND_ORIGIN, login, petId)
+        val profile = Profile.from(STAND_ORIGIN, login, Vault.seal(id, "synthetic"), diary())
+            .copy(halted = true)
+        try {
+            runBlocking {
+                app.ready.await()
+                app.store.activate(profile, diary())
+            }
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithText("История").fetchSemanticsNodes().isNotEmpty()
+            }
+            val list = compose.onNode(hasScrollToIndexAction())
+            for (label in listOf("Напоминания о лекарствах", "Новое напоминание")) {
+                list.performScrollToNode(hasText(label))
+                compose.onNodeWithText(label).performClick()
+            }
+            compose.onNodeWithText("Название препарата").performTextInput("Пример")
+            compose.onNodeWithText("Сохранить напоминание")
+                .performSemanticsAction(SemanticsActions.OnClick) { click ->
+                    click()
+                    click()
+                }
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithText("Сохранить напоминание").fetchSemanticsNodes().isEmpty()
+            }
+            val saved = runBlocking { app.reminders.update(profile) }
+            Assert.assertEquals("Пример", saved.single().name)
+        } finally {
+            runBlocking {
+                app.store.dao.pauseAll()
+                app.reminders.refresh()
+                ReminderStore(app).file(id).delete()
+                Vault.forget("reminders.$id")
+                Vault.forget(id)
+            }
+        }
+    }
 
     @Test
     fun dueReminderIsPrivateAndOnlyOpensAForm() {
