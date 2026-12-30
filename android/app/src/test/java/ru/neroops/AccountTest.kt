@@ -12,6 +12,17 @@ import ru.neroops.data.remote.*
 
 class AccountTest {
     @Test
+    fun releaseUpgradeDriverLinksToLegacyServiceAndItsDefaultArgumentBridge() {
+        // The same androidTestRelease driver runs before and after the update.
+        val api = Class.forName("ru.neroops.data.remote.DiaryApiKt")
+        val args = arrayOf(String::class.java, String::class.java, String::class.java, OkHttpClient::class.java)
+        assertEquals(DiaryApi::class.java, api.getMethod("service", *args).returnType)
+        assertEquals(DiaryApi::class.java, api.getMethod(
+            "service\$default", *args, Integer.TYPE, Any::class.java
+        ).returnType)
+    }
+
+    @Test
     fun usesMailProofThenOnlySessionTokenForTheDiary() = runBlocking {
         val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val keys = HandshakeCertificates.Builder().heldCertificate(cert).build()
