@@ -88,3 +88,28 @@ test("entry dialog traps keyboard focus and restores the opener on Escape", asyn
   await expect(dialog).toHaveCount(0);
   await expect(open).toBeFocused();
 });
+
+test("small screens keep the daily reminder target reachable and return focus to the dose", async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openDiary(page);
+  await button(page, "Напоминания о лекарствах").click();
+  await button(page, "Новое напоминание").click();
+  const daily = page.getByRole("checkbox", { name: "Ежедневно" });
+  const size = await daily.evaluate(element => element.closest("label")!.getBoundingClientRect().height);
+  expect(size).toBeGreaterThanOrEqual(44);
+  await daily.check();
+  await page.getByLabel("Название препарата").fill("Дневник");
+  await fits(page);
+  await button(page, "Сохранить напоминание").click();
+  await expect(page.getByText("Дневник", { exact: true })).toBeVisible();
+  await page.clock.fastForward("01:05:00");
+  const record = button(page, "Записать приём");
+  await record.click();
+  const form = page.getByRole("dialog", { name: "Лекарство" });
+  await expect(form.getByLabel("Название", { exact: true })).toHaveValue("Дневник");
+  await fits(page);
+  await page.keyboard.press("Escape");
+  await expect(record).toBeFocused();
+  await expect(record).toBeInViewport();
+});
