@@ -1,5 +1,6 @@
 package ru.neroops
 
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.security.KeyStore
@@ -17,6 +18,12 @@ import ru.neroops.data.sync.SyncEngine
 /** Runs under the signed test APK only, never bundled into the application. */
 @RunWith(AndroidJUnit4::class)
 class UpgradeTest {
+    // Read the installed package rather than a constant inlined when
+    // compiling the test driver for the previous version.
+    @Suppress("DEPRECATION")
+    private fun installedCode() =
+        PackageInfoCompat.getLongVersionCode(app.packageManager.getPackageInfo(app.packageName, 0))
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app
         get() = instrumentation.targetContext.applicationContext as NeroApp
@@ -48,12 +55,13 @@ class UpgradeTest {
     @Test
     fun initialize() = runBlocking {
         app.ready.await()
-        assertEquals(1, BuildConfig.VERSION_CODE)
+        assertTrue(installedCode() > 0)
         assertNull(store.dao.active())
         val password = standPassword()
         val bad = runCatching {
             service(STAND_ORIGIN, "tester", password).health()
-        }.exceptionOrNull()
+        }
+            .exceptionOrNull()
         assertTrue("Release must reject the development CA", bad is SSLException)
         val remote = testApi(password).connect()
         val p = profileKey(STAND_ORIGIN, "tester", remote.pet.id)
@@ -67,7 +75,7 @@ class UpgradeTest {
     @Test
     fun offlineCreate() = runBlocking {
         app.ready.await()
-        assertEquals(1, BuildConfig.VERSION_CODE)
+        assertEquals(0, store.dao.pendingCount(requireNotNull(store.dao.active()).id))
         val profile = requireNotNull(store.dao.active())
         assertEquals(STAND_ORIGIN, profile.address)
         val item = note("Обновление A → B").copy(pet_id = profile.petId)
@@ -87,18 +95,19 @@ class UpgradeTest {
         app.noBackupFilesDir
             .resolve("upgrade-test")
             .writeText(
-                listOf(item.id, file.id, file.sha, queue[0].id, queue[1].id).joinToString("\n")
+                listOf(item.id, file.id, file.sha, queue[0].id, queue[1].id, installedCode())
+                    .joinToString("\n")
             )
     }
 
     @Test
     fun offlineCheck() = runBlocking {
         app.ready.await()
-        assertTrue(BuildConfig.VERSION_CODE > 1)
+        val observed = app.noBackupFilesDir.resolve("upgrade-test").readLines()
+        assertTrue(installedCode() > (observed.getOrNull(5)?.toLong() ?: 1L))
         val profile = requireNotNull(store.dao.active())
         assertEquals(STAND_ORIGIN, profile.address)
-        val (entry, fid, sha, first, second) =
-            app.noBackupFilesDir.resolve("upgrade-test").readLines()
+        val (entry, fid, sha, first, second) = observed
         val queue = store.dao.operations(profile.id)
         assertEquals(listOf(first, second), queue.map { it.id })
         assertEquals(first, queue.last().afterId)

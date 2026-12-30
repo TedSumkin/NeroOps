@@ -206,6 +206,7 @@ def main() -> None:
                 time.sleep(0.2)
         else:
             raise RuntimeError("The test endpoint did not start")
+        (work / "ready").touch(mode=0o600)
         print(
             f"Ready: https://{HOST}:{HTTPS_PORT} • isolated empty diary • PID {os.getpid()}",
             flush=True,
