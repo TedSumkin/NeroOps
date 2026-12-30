@@ -265,6 +265,7 @@ private fun ProfileScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         ScreenTitle("Профиль")
+        ExerciseButton(p, model)
         SheetCard {
             PetFields(p.pet())
             if (petOp == null && p.writable) {

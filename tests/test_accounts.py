@@ -290,3 +290,28 @@ def test_account_mode_requires_https_and_verified_transport_for_external_mail():
         Settings(account_origin=ORIGIN, smtp_host="smtp.example.org")
     config = Settings(account_origin=ORIGIN, smtp_host="smtp.example.org", smtp_starttls=True)
     assert config.smtp_starttls
+
+
+def test_exercise_reads_mutations_and_exports_stay_in_one_diary(site):
+    c, _ = site
+    register(site)
+    register(site, B)
+    alice, bob = login(c), login(c, B)
+    url = API + "/exercises"
+    pet = c.get(API + "/bootstrap", headers=alice).json()["pet"]["id"]
+    fields = {"pet_id": pet, "name": "Private lesson", "videos": ["https://example.org/a"]}
+    saved = c.post(url, json=fields, headers=alice)
+    assert saved.status_code == 201
+    item = saved.json()
+    assert c.get(url, headers=bob).json() == []
+    assert c.post(url, headers=bob, json=fields).status_code == 404
+    path = url + "/" + item["id"]
+    headers = {**bob, "If-Match": saved.headers["etag"]}
+    assert c.put(path, headers=headers, json=fields).status_code == 404
+    assert c.delete(path, headers=headers).status_code == 404
+    assert c.get(url, headers=alice).json() == [item]
+    for identity, expected in [(alice, [item]), (bob, [])]:
+        result = c.get(API + "/export?include_exercises=true", headers=identity)
+        assert result.status_code == 200
+        with ZipFile(io.BytesIO(result.content)) as archive:
+            assert json.loads(archive.read("exercises.json")) == expected
