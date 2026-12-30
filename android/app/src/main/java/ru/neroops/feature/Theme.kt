@@ -7,6 +7,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -14,7 +17,7 @@ import androidx.compose.ui.unit.sp
 
 val Pine = Color(0xFF193E33)
 val Sun = Color(0xFFF3C875)
-val Cream = Color(0xFFF7F6EF)
+val Cream = Color(0xFFF6F6F0)
 private val Day =
     lightColorScheme(
         primary = Color(0xFF195546),
@@ -30,7 +33,7 @@ private val Day =
         onSurface = Color(0xFF19332C),
         surfaceVariant = Color(0xFFE9ECE4),
         onSurfaceVariant = Color(0xFF52665E),
-        outline = Color(0xFF78867C),
+        outline = Color(0xFF67796F),
         outlineVariant = Color(0xFFD9DDD4),
         surfaceContainer = Color(0xFFF0F1EB),
         surfaceContainerLow = Cream,
@@ -75,7 +78,14 @@ fun NeroTheme(content: @Composable () -> Unit) {
                         lineHeight = 38.sp,
                         letterSpacing = (-0.7).sp,
                     ),
+                titleLarge = base.titleLarge.copy(
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 28.sp,
+                ),
                 titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                bodySmall = base.bodySmall.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                labelMedium = base.labelMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
                 labelLarge =
                     base.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
             ),
@@ -102,7 +112,12 @@ fun Hint(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 fun FailureText(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+    Text(
+        text,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+    )
 }
 
 @Composable

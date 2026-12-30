@@ -18,8 +18,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -228,7 +230,7 @@ fun ScreenTitle(title: String, back: (() -> Unit)? = null, trailing: @Composable
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
         Text(
             title,
-            Modifier.weight(1f),
+            Modifier.weight(1f).semantics { heading() },
             style =
                 if (back == null) MaterialTheme.typography.headlineLarge
                 else MaterialTheme.typography.titleLarge,
@@ -265,47 +267,62 @@ fun TimeField(
     onTime: (LocalTime) -> Unit = {},
 ) {
     val context = LocalContext.current
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    val dateButton: @Composable (Modifier) -> Unit = { modifier ->
         OutlinedButton(
             onClick = {
                 DatePickerDialog(
-                        context,
-                        { _, year, month, day -> onDay(LocalDate.of(year, month + 1, day)) },
-                        time.year,
-                        time.monthValue - 1,
-                        time.dayOfMonth,
-                    )
-                    .show()
+                    context,
+                    { _, year, month, day -> onDay(LocalDate.of(year, month + 1, day)) },
+                    time.year,
+                    time.monthValue - 1,
+                    time.dayOfMonth,
+                ).show()
             },
-            Modifier.weight(1f).heightIn(min = 52.dp).semantics { contentDescription = label },
+            modifier.heightIn(min = 52.dp).semantics { contentDescription = label },
             shape = MaterialTheme.shapes.medium,
-            contentPadding = PaddingValues(horizontal = 12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Icon(Icons.Default.DateRange, null, Modifier.size(18.dp))
             Spacer(Modifier.width(7.dp))
             Text(time.format(dayFormat))
         }
-        if (clock != null)
-            OutlinedButton(
-                onClick = {
-                    TimePickerDialog(
-                            context,
-                            { _, h, m -> onTime(LocalTime.of(h, m)) },
-                            clock.hour,
-                            clock.minute,
-                            true,
-                        )
-                        .show()
-                },
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.heightIn(min = 52.dp),
-            ) {
-                Text(clock.format(clockFormat))
+    }
+    if (clock == null) {
+        dateButton(Modifier.fillMaxWidth())
+        return
+    }
+    val timeButton: @Composable (Modifier) -> Unit = { modifier ->
+        OutlinedButton(
+            onClick = {
+                TimePickerDialog(
+                    context,
+                    { _, h, m -> onTime(LocalTime.of(h, m)) },
+                    clock.hour,
+                    clock.minute,
+                    true,
+                ).show()
+            },
+            shape = MaterialTheme.shapes.medium,
+            modifier = modifier.heightIn(min = 52.dp),
+        ) {
+            Text(clock.format(clockFormat))
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 296.dp * LocalDensity.current.fontScale) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                dateButton(Modifier.fillMaxWidth())
+                timeButton(Modifier.fillMaxWidth())
             }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                dateButton(Modifier.weight(1f))
+                timeButton(Modifier)
+            }
+        }
     }
 }
 
