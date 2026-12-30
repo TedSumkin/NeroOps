@@ -64,7 +64,15 @@ class AccountTest {
             val token = api.login(mapOf("email" to email, "password" to password)).checkedBody()
             assertEquals("/api/v1/auth/login", server.takeRequest().path)
             var rejected = 0
-            val diary = service(root, email, token.token, http, bearer = true, onUnauthorized = { rejected++ })
+            val diary =
+                service(
+                    root,
+                    email,
+                    token.token,
+                    http,
+                    bearer = true,
+                    onUnauthorized = { rejected++ },
+                )
             server.enqueue(MockResponse().setBody(sampleJson()))
             diary.bootstrap().checkedBody()
             val read = server.takeRequest()

@@ -145,7 +145,7 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
     suspend fun manage(p: Profile, action: String, fields: Map<String, String>) {
         store.current(p)
         require(app.serves(p) && p.emailExpiry() != null)
-        p.openService().account(action, fields).checkStatus()
+        interactiveService(p).account(action, fields).checkStatus()
         signOut(p, revoked = true)
     }
 

@@ -32,6 +32,12 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
             dao.saveReport(report)
         }
 
+    // The callback belongs to this exact authenticated client, including requests
+    // made after bootstrap (reports, files, account management, etc.).
+    protected fun interactiveService(p: Profile): DiaryApi = p.openService {
+        viewModelScope.launch(Dispatchers.IO) { store.rejectEmailSession(p) }
+    }
+
     suspend fun session(p: Profile): DiaryApi =
         withContext(Dispatchers.IO) {
             val current = store.current(p)
@@ -41,7 +47,7 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
                 throw ApiProblem(Action.RETRY, RATE_LIMITED, 429)
             val api =
                 try {
-                    current.openService()
+                    interactiveService(current)
                 } catch (_: Exception) {
                     store.update(p) {
                         it.copy(

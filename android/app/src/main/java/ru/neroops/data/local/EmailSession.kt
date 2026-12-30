@@ -11,8 +11,14 @@ fun Profile.emailExpiry(): Long? =
 fun Profile.expired(): Boolean =
     emailExpiry()?.let { it <= System.currentTimeMillis() / 1000L } ?: false
 
-fun Profile.openService(): DiaryApi {
+fun Profile.openService(onUnauthorized: (() -> Unit)? = null): DiaryApi {
     require(!expired())
     val value = Vault.open(id, requireNotNull(secret).substringAfterLast(':'))
-    return service(address, login, value, bearer = emailExpiry() != null)
+    return service(
+        address,
+        login,
+        value,
+        bearer = emailExpiry() != null,
+        onUnauthorized = onUnauthorized,
+    )
 }
