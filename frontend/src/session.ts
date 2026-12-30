@@ -2,6 +2,21 @@ type Login = { enabled: boolean; id?: string; email?: string; expires?: number }
 const marker = "neroops-login";
 const previous = "neroops-offline-tab";
 let identity: Login | undefined;
+let generation: string | null;
+let locked = false;
+
+function forget() {
+  sessionStorage.removeItem(previous);
+  if (generation === localStorage.getItem(marker)) localStorage.removeItem(marker);
+}
+
+function lock() {
+  if (locked) return;
+  locked = true;
+  document.body.hidden = true;
+  forget();
+  location.reload();
+}
 
 export function currentAccount() {
   return identity;
@@ -14,6 +29,8 @@ export function diaryDatabase() {
 // Switching accounts always reloads the document. Old effects and in-flight
 // requests retain their original DB name and cannot follow a replacement cookie.
 export function switchAccount() {
+  locked = true;
+  document.body.hidden = true;
   sessionStorage.removeItem(previous);
   localStorage.setItem(marker, crypto.randomUUID());
   location.reload();
@@ -24,14 +41,18 @@ export function protectedUrl(path: string) {
 }
 
 export async function diaryFetch(path: string, init?: RequestInit) {
-  if (!identity?.id) return fetch(path, init);
+  if (locked) throw new Error("Войдите заново.");
+  if (!identity?.id) {
+    const reply = await fetch(path, init);
+    if (identity && [401, 403].includes(reply.status)) lock();
+    return reply;
+  }
   const headers = new Headers(init?.headers);
   headers.set("X-NeroOps-Client", "web");
   headers.set("X-NeroOps-Account", identity.id);
   const reply = await fetch(path, { ...init, headers, cache: "no-store", redirect: "error" });
   if ([401, 403].includes(reply.status)) {
-    sessionStorage.removeItem(previous);
-    location.reload();
+    lock();
     throw new Error("Войдите заново.");
   }
   return reply;
@@ -49,7 +70,7 @@ export async function accountAction(action: string, data: Record<string, string>
   });
   if (result.ok) return;
   if (result.status === 429) throw new Error("Много попыток. Повторите через 15 минут.");
-  if (result.status === 401 && identity?.id) return switchAccount();
+  if ([401, 403].includes(result.status) && identity?.id) return lock();
   if (result.status === 401) throw new Error("Проверьте почту и пароль.");
   if (result.status === 400) throw new Error(action === "change-password" ?
     "Проверьте текущий пароль." : "Проверьте код или запросите новый.");
@@ -57,41 +78,71 @@ export async function accountAction(action: string, data: Record<string, string>
   throw new Error("Не удалось выполнить запрос. Повторите позже.");
 }
 
-export async function restoreSession(): Promise<Login> {
-  const generation = localStorage.getItem(marker);
-  let login: Login;
+async function checkSession(): Promise<Login | null> {
+  let result: Response;
   try {
-    const result = await fetch("/api/v1/auth/status", { cache: "no-store", redirect: "error" });
-    // Old owner servers predate /auth. A known email deployment never falls
-    // back to the owner's cache on a missing endpoint.
-    if (result.status === 404 && (!generation || generation === "owner")) login = { enabled: false };
-    else {
-      if (!result.ok) throw new Error("Не удалось проверить доступ.");
-      login = await result.json();
-    }
+    result = await fetch("/api/v1/auth/status", { cache: "no-store", redirect: "error" });
   } catch (error) {
-    const saved = JSON.parse(sessionStorage.getItem(previous) || "null");
-    if (error instanceof TypeError && saved?.generation === generation &&
-        saved.expires > Date.now() / 1000) {
-      identity = saved;
-      return saved;
-    }
-    if (error instanceof TypeError && generation === "owner") return { enabled: false };
+    if (error instanceof TypeError) return null;
     throw error;
   }
+  if ([502, 503, 504].includes(result.status)) return null;
+  if ([401, 403].includes(result.status)) {
+    forget();
+    throw new Error("Войдите заново.");
+  }
+  // Old owner servers predate /auth. Never fall back to their cache for a
+  // known email deployment during an outage.
+  if (result.status === 404 && (!generation || generation === "owner")) return { enabled: false };
+  if (!result.ok) throw new Error("Не удалось проверить доступ.");
+  return result.json();
+}
+
+export async function stillSignedIn(): Promise<boolean> {
+  if (!identity?.id || locked) return false;
+  try {
+    const login = await checkSession();
+    if (!login) return false;
+    if (!login.enabled || login.id !== identity.id || !login.expires ||
+        login.expires <= Date.now() / 1000 || generation !== localStorage.getItem(marker)) {
+      lock();
+      return false;
+    }
+    return true;
+  } catch {
+    if (generation !== localStorage.getItem(marker)) lock();
+    return false;
+  }
+}
+
+export async function restoreSession(): Promise<Login> {
+  generation = localStorage.getItem(marker);
+  const login = await checkSession();
   if (generation !== localStorage.getItem(marker)) {
     location.reload();
     throw new Error("Сеанс изменился.");
   }
+  if (login === null) {
+    const saved = JSON.parse(sessionStorage.getItem(previous) || "null");
+    if (generation === "owner") identity = { enabled: false };
+    else if (generation && saved?.generation === generation && saved.enabled === true &&
+        saved.id && saved.expires > Date.now() / 1000) identity = saved;
+    else throw new Error("Не удалось проверить доступ.");
+    return identity!;
+  }
   sessionStorage.removeItem(previous);
   if (login.enabled === false) {
-    localStorage.setItem(marker, "owner");
+    generation = "owner";
+    localStorage.setItem(marker, generation);
   } else if (login.enabled === true) {
-    if (!generation || generation === "owner") localStorage.setItem(marker, crypto.randomUUID());
+    if (!generation || generation === "owner") {
+      generation = crypto.randomUUID();
+      localStorage.setItem(marker, generation);
+    }
     if (login.id) {
       if (!login.expires || login.expires <= Date.now() / 1000) throw new Error("Сеанс истёк.");
       sessionStorage.setItem(previous, JSON.stringify({
-        id: login.id, enabled: true, expires: login.expires, generation: localStorage.getItem(marker),
+        id: login.id, enabled: true, expires: login.expires, generation,
       }));
     }
   } else {

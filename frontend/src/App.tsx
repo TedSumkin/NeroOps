@@ -1,5 +1,5 @@
 import { AccountSettings } from "./Accounts";
-import { protectedUrl } from "./session";
+import { protectedUrl, currentAccount, stillSignedIn } from "./session";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   checkHealth,
@@ -1110,7 +1110,11 @@ export default function App() {
   }, [loadLocal, synchronize]);
 
   useEffect(() => {
-    const connected = () => {
+    const connected = async () => {
+      if (currentAccount()?.id && !await stillSignedIn()) {
+        setOnline(false);
+        return;
+      }
       setOnline(true);
       synchronize();
     };
@@ -1129,10 +1133,14 @@ export default function App() {
 
   useEffect(() => {
     const updateConnection = async () => {
-      setOnline(navigator.onLine && (await checkHealth()));
+      setOnline(navigator.onLine && (await (currentAccount()?.id ? stillSignedIn() : checkHealth())));
     };
     const timer = window.setInterval(updateConnection, 5000);
-    return () => window.clearInterval(timer);
+    if (currentAccount()?.id) window.addEventListener("focus", updateConnection);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", updateConnection);
+    };
   }, []);
 
   const closeForm = () => {
