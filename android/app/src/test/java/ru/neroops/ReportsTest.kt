@@ -45,6 +45,19 @@ class ReportsTest {
     }
 
     @Test
+    fun rejectDifferentCoverageBeforeShowingOrCachingServerAnalysis() {
+        val empty = localSummary(emptyList(), day, day, moscow)
+        val filled = localSummary(diary.recent_entries, day, day, moscow)
+        assertTrue(empty.matchesCoverage(RecordedDays(0, 1)))
+        assertTrue(filled.matchesCoverage(RecordedDays(1, 0)))
+        assertFalse(empty.matchesCoverage(RecordedDays(1, 1)))
+        assertFalse(filled.matchesCoverage(RecordedDays(0, 1)))
+        assertFalse(filled.matchesCoverage(RecordedDays(2, 1)))
+        assertFalse(filled.copy(daily_counts = emptyList()).matchesCoverage(RecordedDays(0, 1)))
+        assertTrue(filled.matchesCoverage(null)) // Legacy server
+    }
+
+    @Test
     fun lateReportCannotReplaceAnotherDayOrAnotherProfile() {
         val first = periodKey("profile", day, day, moscow)
         val previous = periodKey("profile", day.minusDays(1), day, moscow)
