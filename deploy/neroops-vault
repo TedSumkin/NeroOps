@@ -1,0 +1,304 @@
+#!/usr/bin/python3 -I
+"""Root-only, fixed-path LUKS2 staging for an existing NeroOps installation."""
+
+import fcntl
+import hashlib
+import os
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+from contextlib import ExitStack, closing
+from pathlib import Path
+
+STATE = Path("/var/lib/neroops-vault")
+IMAGE = STATE / "volume.luks"
+MOUNT = Path("/srv/neroops-vault")
+OLD = Path("/srv/neroops/data")
+DEVICE = Path("/dev/mapper/neroops-vault")
+KDF = ("--pbkdf", "argon2id", "--pbkdf-memory", "131072", "--pbkdf-parallel", "1")
+SIZE = 4 * 1024**3
+
+
+def require(ok, problem):
+    if not ok:
+        raise RuntimeError(problem)
+
+
+def run(*args, key=None, new_key=None):
+    # Never pass either key in argv, environment variables or a temporary file.
+    fds = ()
+    if new_key is not None:
+        read, write = os.pipe()
+        with os.fdopen(write, "wb") as pipe:
+            pipe.write(new_key)
+        fds = (read,)
+        args = (*args, "--new-keyfile", f"/proc/self/fd/{read}")
+    try:
+        return (
+            subprocess.run(args, input=key, pass_fds=fds, check=True, stdout=subprocess.PIPE)
+            .stdout.decode()
+            .strip()
+        )
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def mapping_matches():
+    # Refuse a stale mapping, a different loop file, or any real block device.
+    if not DEVICE.is_block_device():
+        return False
+    dev = DEVICE.stat().st_rdev
+    sysdev = Path(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}")
+    if not (sysdev / "dm").is_dir():
+        return False
+    uuid = run("cryptsetup", "luksUUID", IMAGE).replace("-", "")
+    slaves = list((sysdev / "slaves").iterdir())
+    return (
+        bool(uuid)
+        and (sysdev / "dm/uuid").read_text().startswith(f"CRYPT-LUKS2-{uuid}-")
+        and len(slaves) == 1
+        and (slaves[0] / "loop/backing_file").read_text().strip() == str(IMAGE)
+    )
+
+
+def mounted_here():
+    return (
+        not MOUNT.is_symlink()
+        and MOUNT.is_mount()
+        and MOUNT.stat().st_dev == DEVICE.stat().st_rdev
+        and run("findmnt", "-n", "-o", "FSROOT", "--mountpoint", MOUNT) == "/"
+    )
+
+
+def volume():
+    require(IMAGE.is_file() and not IMAGE.is_symlink(), "Missing volume image")
+    require(mapping_matches() and mounted_here(), "Expected the mounted NeroOps LUKS2 volume")
+
+
+def validate_database(path, table):
+    require(path.is_file() and not path.is_symlink(), "Missing database or unexpected link")
+    require(path.stat().st_size and path.stat().st_dev == MOUNT.stat().st_dev, "Invalid database")
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = path.with_name(path.name + suffix)
+        require(not sidecar.is_symlink(), "Unexpected database sidecar link")
+    # Do not create root-owned sidecars during a cold start. Include committed
+    # WAL frames when the owner stopped without checkpointing.
+    uri = path.as_uri() + "?mode=ro"
+    if not Path(f"{path}-wal").exists() and not Path(f"{path}-journal").exists():
+        uri += "&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA temp_store=MEMORY")
+        require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Bad DB")
+        require(not db.execute("PRAGMA foreign_key_check").fetchone(), "Bad references")
+        require(
+            db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone(),
+            "Unexpected schema",
+        )
+        if table == "pets":
+            require(
+                db.execute(
+                    "SELECT 1 FROM pets WHERE id IS NOT NULL AND id != '' LIMIT 1"
+                ).fetchone(),
+                "Missing owner pet",
+            )
+        else:
+            db.execute("SELECT id FROM users LIMIT 1")
+
+
+def check(mode="owner"):
+    require(mode in ("owner", "accounts", "backup"), "Unknown diary mode")
+    volume()
+    for name in ("data", "scratch"):
+        path = MOUNT / name
+        require(
+            path.is_dir()
+            and not path.is_symlink()
+            and path.stat().st_dev == MOUNT.stat().st_dev
+            and not path.is_mount(),
+            "Unexpected data or scratch directory",
+        )
+    diary = MOUNT / "data/neroops.sqlite3"
+    registry = MOUNT / "data/accounts.sqlite3"
+    if mode == "backup":
+        require(diary.is_file() or registry.is_file(), "Missing diary or registry")
+    if mode == "owner" or (mode == "backup" and os.path.lexists(diary)):
+        validate_database(diary, "pets")
+    if mode == "accounts" or (mode == "backup" and os.path.lexists(registry)):
+        validate_database(registry, "users")
+
+
+def preflight(key):
+    require(len(key) == 64, "Expected a 64-byte key")
+    require(not os.path.lexists(DEVICE), "Inspect the existing mapping")
+    MOUNT.mkdir(mode=0o700, exist_ok=True)
+    require(
+        not MOUNT.is_symlink() and not MOUNT.is_mount() and not any(MOUNT.iterdir()),
+        "Mount point must be empty and unused",
+    )
+
+
+def attach(key, *, fresh):
+    run("cryptsetup", "open", "--type", "luks2", "--key-file", "-", IMAGE, DEVICE.name, key=key)
+    require(mapping_matches(), "Unexpected mapping, refusing to proceed")
+    if fresh:
+        run("mkfs.ext4", DEVICE)
+    run("mount", "-t", "ext4", "-o", "nosuid,nodev,noexec", DEVICE, MOUNT)
+    volume()
+    allow_backup_access()
+
+
+def allow_backup_access():
+    os.chown(MOUNT, 0, 10001)
+    MOUNT.chmod(0o710)
+
+
+def initialize(key):
+    preflight(key)
+    # Exclusive creation and a fixed path. Never accept a block device argument.
+    with IMAGE.open("xb") as stream:
+        os.posix_fallocate(stream.fileno(), 0, SIZE)
+    run(
+        "cryptsetup",
+        "luksFormat",
+        "--type",
+        "luks2",
+        "--batch-mode",
+        *KDF,
+        "--key-file",
+        "-",
+        IMAGE,
+        key=key,
+    )
+    attach(key, fresh=True)
+
+
+def unlock(key):
+    preflight(key)
+    require(IMAGE.is_file() and not IMAGE.is_symlink(), "Missing volume image")
+    attach(key, fresh=False)
+
+
+def rotate(keys):
+    volume()
+    old, new = keys[:64], keys[64:]
+    require(len(keys) == 128 and old != new, "Provide two distinct 64-byte keys")
+    run("cryptsetup", "luksAddKey", *KDF, "--key-file", "-", IMAGE, key=old, new_key=new)
+    run(
+        "cryptsetup",
+        "open",
+        "--test-passphrase",
+        "--type",
+        "luks2",
+        "--key-file",
+        "-",
+        IMAGE,
+        key=new,
+    )
+    run("cryptsetup", "luksRemoveKey", "--key-file", "-", IMAGE, key=old)
+
+
+def fix_owner(path):
+    path.chmod(0o700 if path.is_dir() else 0o600)
+    os.chown(path, 10001, 10001)
+
+
+def digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").digest()
+
+
+def stage():
+    volume()
+    target = MOUNT / "data"
+    require(not os.path.lexists(target), "A diary is already staged")
+    require(
+        run(
+            "docker",
+            "inspect",
+            "--type",
+            "container",
+            "--format",
+            "{{.State.Running}}",
+            "neroops-neroops-1",
+        )
+        == "false",
+        "Stop the owner container first",
+    )
+    require(OLD.is_dir() and not OLD.is_symlink(), "Missing owner data")
+    for path in OLD.rglob("*"):
+        require(not path.is_symlink() and (path.is_dir() or path.is_file()), "Unexpected file")
+    with tempfile.TemporaryDirectory(dir=MOUNT) as work:
+        copy = Path(work) / "data"
+        shutil.copytree(OLD, copy, symlinks=True)
+        for path in copy.rglob("*"):
+            require(not path.is_symlink(), "Unexpected link")
+            if path.is_file():
+                require(digest(path) == digest(OLD / path.relative_to(copy)), "Copy mismatch")
+            fix_owner(path)
+        databases = list(copy.rglob("*.sqlite3"))
+        require(copy / "neroops.sqlite3" in databases, "No owner database")
+        for path in databases:
+            validate_database(path, "users" if path.name == "accounts.sqlite3" else "pets")
+        fix_owner(copy)
+        for path in copy.rglob("*"):
+            fix_owner(path)  # includes any WAL sidecars created by the check
+        scratch = MOUNT / "scratch"
+        scratch.mkdir(mode=0o700)
+        fix_owner(scratch)
+        copy.rename(target)
+    check()
+    (STATE / "active").touch(mode=0o600)
+
+
+def main():
+    os.umask(0o077)
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    require(os.geteuid() == 0, "Run as root")
+    actions = {
+        "init": initialize,
+        "unlock": unlock,
+        "rotate": rotate,
+        "stage": stage,
+        "check": check,
+        "check-owner": check,
+        "check-accounts": check,
+        "check-backup": check,
+    }
+    require(
+        len(sys.argv) == 2 and sys.argv[1] in actions,
+        "Use init|unlock|rotate|stage|check[-owner|-accounts|-backup]",
+    )
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    info = STATE.lstat()
+    require(
+        stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o077,
+        "Expected a private root directory",
+    )
+    with ExitStack() as stack:
+        action = actions[sys.argv[1]]
+        if action == stage:
+            # Serialize the transition with start/stop via the scoped key.
+            control = stack.enter_context(Path("/run/lock/neroops-control.lock").open("a"))
+            fcntl.flock(control, fcntl.LOCK_EX)
+        lock = stack.enter_context((STATE / "lock").open("a"))
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if action == check:
+            check(sys.argv[1].partition("-")[2] or "owner")
+        elif action == stage:
+            action()
+        else:
+            action(sys.stdin.buffer.read(129))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc))

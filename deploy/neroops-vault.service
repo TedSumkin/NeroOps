@@ -1,0 +1,14 @@
+[Unit]
+Description=NeroOps on the unlocked LUKS2 volume
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/neroops
+ExecStartPre=/usr/local/sbin/neroops-vault check-owner
+ExecStart=/usr/bin/docker compose -f compose.vps.yaml -f compose.vault.yaml up -d --wait --wait-timeout 120
+ExecStop=/usr/bin/docker compose -f compose.vps.yaml -f compose.vault.yaml stop
+TimeoutStartSec=180
+TimeoutStopSec=60
