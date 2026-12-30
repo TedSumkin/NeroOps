@@ -9,9 +9,15 @@ esac
 
 exec 9>/run/lock/neroops-control.lock
 flock -w 35 9
-container=neroops-neroops-1
-identity=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}' "$container")
-test "$identity" = neroops/neroops
+inspected=$(docker inspect --type container \
+    --format '{{.Id}} {{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}' \
+    neroops-neroops-1)
+container=${inspected%% *}
+test "${inspected#* }" = neroops/neroops
+case "$container" in
+    ''|*[!0-9a-f]*) exit 1 ;;
+esac
+test "${#container}" -eq 64
 
 case "$action" in
     start)
@@ -28,10 +34,12 @@ case "$action" in
         ;;
     stop)
         docker stop --time 25 "$container" >/dev/null
-        test "$(docker inspect --format '{{.State.Running}}' "$container")" = false
+        test "$(docker inspect --type container --format '{{.State.Running}}' "$container")" = false
         echo 'NeroOps is stopped'
         ;;
     status)
-        docker inspect --format 'NeroOps {{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}' "$container"
+        docker inspect --type container \
+            --format 'NeroOps {{.State.Status}}{{if .State.Health}} ({{.State.Health.Status}}){{end}}' \
+            "$container"
         ;;
 esac

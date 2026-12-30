@@ -69,7 +69,7 @@
 `/usr/local/sbin/neroops-control` с владельцем `root:root` и правами
 `0755`. Для отдельного публичного ключа в `authorized_keys` используются
 опции `restrict,command="/usr/local/sbin/neroops-control"`. Сервер сверяет
-метки контейнера Compose перед выполнением команды.
+метки контейнера Compose и выполняет команду по ID проверенного контейнера.
 
 ## Сертификат и вход
 

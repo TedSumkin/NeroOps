@@ -26,8 +26,16 @@ val configuredServerAddress = providers
         val address = settings.getProperty("server.address", "").trim()
         if (address.isEmpty()) return@map ""
         val uri = runCatching { URI(address) }.getOrNull()
+        val host = uri?.host.orEmpty()
+        val canonicalHost = if (host.matches(Regex("[0-9.]+"))) {
+            val octets = host.split('.')
+            octets.size == 4 && octets.all { octet ->
+                val value = octet.toIntOrNull()
+                value != null && value in 0..255 && value.toString() == octet
+            }
+        } else host.isNotEmpty()
         require(
-            uri != null && uri.scheme.equals("https", ignoreCase = true) && uri.host != null &&
+            uri != null && uri.scheme.equals("https", ignoreCase = true) && canonicalHost &&
                 uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
                 !uri.rawAuthority.endsWith(":") &&
                 uri.rawPath.orEmpty() in setOf("", "/") && (uri.port == -1 || uri.port in 1..65535)

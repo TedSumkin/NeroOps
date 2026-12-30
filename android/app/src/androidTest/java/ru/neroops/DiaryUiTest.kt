@@ -223,8 +223,9 @@ class DiaryUiTest {
 
     @Test
     fun logsInAndCreatesAnEntryThroughNativeScreens() {
-        val password = standPassword()
         val app = compose.activity.application as NeroApp
+        Assume.assumeTrue(app.serverOrigin == STAND_ORIGIN)
+        val password = standPassword()
         val api = service(STAND_ORIGIN, "tester", password)
         val title = "Прогулка у реки " + freshId().take(4)
         try {
