@@ -18,18 +18,25 @@ class WalkStorageTest {
     fun persistsBothTapsAndQueuesExactlyOnceForTheActiveProfile() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = "walk-${freshId()}.db"
-        fun open() = Room.databaseBuilder(context, DiaryDb::class.java, db).build()
+        suspend fun open(block: suspend (DiaryDb) -> Unit) {
+            val room = Room.databaseBuilder(context, DiaryDb::class.java, db).build()
+            try {
+                block(room)
+            } finally {
+                room.close()
+            }
+        }
         val p = Profile.from("https://127.0.0.1:18443", "tester", "sealed", diary())
         val other = Profile.from("https://127.0.0.1:18443", "other", "sealed", diary())
         try {
-            open().use { room ->
+            open { room ->
                 val store = Store(room)
                 store.activate(p, diary())
                 store.startWalk(p, 10000)
                 assertTrue(runCatching { store.startWalk(p, 20000) }.isFailure)
                 assertTrue(store.dao.entries(p.id).isEmpty())
             }
-            open().use { room ->
+            open { room ->
                 val store = Store(room)
                 val active = store.dao.watchWalk(p.id).first()!!
                 assertEquals(10000L, active.started)
@@ -39,7 +46,7 @@ class WalkStorageTest {
                 assertNull(store.dao.watchWalk(other.id).first())
                 assertTrue(runCatching { store.discardWalk(other, active) }.isFailure)
             }
-            open().use { room ->
+            open { room ->
                 val store = Store(room)
                 val stopped = store.dao.watchWalk(p.id).first()!!
                 assertEquals(201000L, stopped.ended)

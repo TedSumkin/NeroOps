@@ -21,6 +21,7 @@ import androidx.compose.ui.window.Dialog
 import java.time.*
 import java.time.format.DateTimeFormatter
 import ru.neroops.DiaryState
+import ru.neroops.DiaryViewModel
 import ru.neroops.R
 import ru.neroops.data.local.*
 import ru.neroops.data.remote.*
@@ -225,6 +226,7 @@ private fun LazyListScope.timeline(
 @Composable
 fun Journal(
     state: DiaryState,
+    model: DiaryViewModel,
     p: Profile,
     history: Boolean,
     day: LocalDate,
@@ -334,7 +336,8 @@ fun Journal(
         }
         item { SyncNotice(p, state, sync, signIn) }
         if (!history) {
-            if (p.writable)
+            if (p.writable) {
+                item { WalkTimer(p, state.walk, model) }
                 item {
                     Column(Modifier.fillMaxWidth()) {
                         Text("Записать", style = MaterialTheme.typography.titleLarge)
@@ -344,6 +347,7 @@ fun Journal(
                         }
                     }
                 }
+            }
             item {
                 Row(
                     Modifier.padding(vertical = 4.dp),

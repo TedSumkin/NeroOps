@@ -1,9 +1,12 @@
 package ru.neroops.feature
 
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeParseException
 import kotlinx.serialization.json.*
 import ru.neroops.data.remote.Entry
+import ru.neroops.data.remote.eventInstant
 
 enum class Input {
     TEXT,
@@ -255,11 +258,30 @@ fun buildPayload(type: String, values: Map<String, String>): JsonObject {
     )
 }
 
+fun editedPayload(
+    type: String,
+    values: Map<String, String>,
+    original: Entry?,
+    occurredAt: Instant,
+): JsonObject {
+    val fields = buildPayload(type, values)
+    if (type != "walk") return fields
+    val end = original?.payload?.get("ended_at")?.jsonPrimitive?.contentOrNull ?: return fields
+    require(occurredAt <= eventInstant(end)) { "Начало прогулки позже её окончания" }
+    return JsonObject(fields + ("ended_at" to JsonPrimitive(end)))
+}
+
 // Only normalize server defaults and numeric representations. A different text
 // or a field the client does not understand is never silently acknowledged.
 private fun Entry.canonical(): JsonObject = buildJsonObject {
     for ((key, value) in payload) {
-        if (value != JsonNull)
+        if (type == "walk" && key == "ended_at" && value is JsonPrimitive && value.isString) {
+            // FastAPI may render the same millisecond with six fractional digits.
+            put(
+                key,
+                runCatching { eventInstant(value.content).toString() }.getOrDefault(value.content),
+            )
+        } else if (value != JsonNull)
             put(
                 key,
                 if (value is JsonPrimitive && !value.isString && value.doubleOrNull != null)
@@ -280,7 +302,7 @@ fun sameContent(left: Entry, right: Entry): Boolean =
         left.note == right.note &&
         left.canonical() == right.canonical()
 
-fun Entry.details(): List<Pair<String, String>> {
+fun Entry.details(zone: String = "UTC"): List<Pair<String, String>> {
     val fields = kinds[type]?.fields?.associateBy { it.key }.orEmpty()
     return payload.mapNotNull { (key, element) ->
         val field = fields[key]
@@ -293,6 +315,10 @@ fun Entry.details(): List<Pair<String, String>> {
                 else -> element.toString()
             }
         if (raw.isBlank()) return@mapNotNull null
+        if (type == "walk" && key == "ended_at") {
+            val end = runCatching { eventInstant(raw).atZone(ZoneId.of(zone)).format(walkTime) }
+            return@mapNotNull "Окончание прогулки" to end.getOrDefault(raw)
+        }
         val text =
             field?.options?.get(raw)
                 ?: when (field?.input) {

@@ -31,6 +31,15 @@ class TimedWalkTest {
     }
 
     @Test
+    fun syncRecognizesTheServersMicrosecondFormattingButNotDifferentInstants() {
+        val entry = active.stop(start.plusSeconds(195).toEpochMilli()).entry("pet", 5)
+        fun response(end: String) =
+            entry.copy(payload = JsonObject(entry.payload + ("ended_at" to JsonPrimitive(end))))
+        assertTrue(sameContent(entry, response("2026-04-16T00:02:07.450000Z")))
+        assertFalse(sameContent(entry, response("2026-04-16T00:02:07.450001Z")))
+    }
+
+    @Test
     fun boundsAndClockChangesDoNotCreateInvalidEntries() {
         val stopped = active.stop(active.started)
         assertEquals(1, stopped.suggestedMinutes())

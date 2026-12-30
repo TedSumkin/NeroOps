@@ -95,6 +95,7 @@ data class DiaryState(
     val operations: List<Operation> = emptyList(),
     val files: List<PendingFile> = emptyList(),
     val others: Int = 0,
+    val walk: WalkDraft? = null,
 ) {
     val pending: Int
         get() = operations.distinctBy { it.target }.size
@@ -117,8 +118,9 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
                         dao.watchOps(p.id),
                         dao.watchFiles(p.id),
                         dao.watchOtherPending(p.id),
-                    ) { rows, ops, files, others ->
-                        DiaryState(false, p, rows.map { it.entry() }, ops, files, others)
+                        dao.watchWalk(p.id),
+                    ) { rows, ops, files, others, walk ->
+                        DiaryState(false, p, rows.map { it.entry() }, ops, files, others, walk)
                     }
             }
             .flowOn(Dispatchers.Default)
