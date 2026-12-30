@@ -20,6 +20,7 @@ import {
   setMeta,
 } from "./db";
 import { entryDefinitions, entryOrder, type EntryField } from "./entryConfig";
+import { Exercises } from "./Exercises";
 import { WalkTimer } from "./WalkTimer";
 import { QueueReview } from "./QueueReview";
 import type { Entry, EntryType, HealthReport, Pet, QueuedFile, Summary, SyncStatus } from "./types";
@@ -357,6 +358,7 @@ function EntryForm({
     ), [editing],
   );
   const [values, setValues] = useState(initialValues);
+  const [exercises, setExercises] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -365,6 +367,7 @@ function EntryForm({
   const changeType = (nextType: EntryType) => {
     if (editing) return;
     setType(nextType);
+    setExercises([]);
     setValues({});
   };
 
@@ -393,6 +396,14 @@ function EntryForm({
         }
       }
 
+      if (type === "training" && exercises.length) {
+        const commands: string[] = Array.isArray(payload.commands) ? [...payload.commands] : [];
+        for (const name of exercises) {
+          if (!commands.includes(name)) commands.push(name);
+        }
+        if (commands.length > 30) throw new Error("Допустимо до 30 команд");
+        payload.commands = commands;
+      }
       if (editing) {
         if (!navigator.onLine) throw new Error("Редактирование сохранённой записи требует сети");
         const start = occurredAt === toLocalDateTimeInput(new Date(editing.occurred_at))
@@ -475,6 +486,9 @@ function EntryForm({
               onChange={(event) => setOccurredAt(event.target.value)}
             />
           </label>
+          {type === "training" && (
+            <Exercises key={pet.id} pet={pet.id} selection={{ names: exercises, select: setExercises }} />
+          )}
           <div className="dynamic-fields">
             {definition.fields.map((field) => (
               <EntryFieldControl
@@ -957,6 +971,7 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
         <p className="eyebrow">СИСТЕМА</p>
         <h2>Настройки</h2>
       </div>
+      <Exercises key={pet.id} pet={pet.id} />
       <section className="settings-card">
         <h3>Профиль Неро</h3>
         <form onSubmit={savePet}>
@@ -992,7 +1007,7 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
       <section className="settings-card">
         <h3>Данные</h3>
         <p>Полный архив содержит JSON, CSV и все прикреплённые файлы.</p>
-        <a className="secondary-button download-link" href="/api/v1/export">
+        <a className="secondary-button download-link" href="/api/v1/export?include_exercises=true">
           Скачать экспорт
         </a>
       </section>
