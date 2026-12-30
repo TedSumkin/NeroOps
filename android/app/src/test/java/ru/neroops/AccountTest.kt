@@ -16,7 +16,10 @@ class AccountTest {
         val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val keys = HandshakeCertificates.Builder().heldCertificate(cert).build()
         val trust = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
-        val http = OkHttpClient.Builder().sslSocketFactory(trust.sslSocketFactory(), trust.trustManager).build()
+        val http =
+            OkHttpClient.Builder()
+                .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
+                .build()
         MockWebServer().use { server ->
             server.useHttps(keys.sslSocketFactory(), false)
             val root = server.url("/").toString()
@@ -30,7 +33,10 @@ class AccountTest {
             assertEquals("android", sent.getHeader("X-NeroOps-Client"))
             assertNull(sent.getHeader("Authorization"))
             assertFalse(sent.body.readUtf8().contains(password))
-            server.enqueue(MockResponse().setBody("""{"email":"$email","token":"test-session","expires":2147483647}"""))
+            server.enqueue(
+                MockResponse()
+                    .setBody("""{"email":"$email","token":"test-session","expires":2147483647}""")
+            )
             val token = api.login(mapOf("email" to email, "password" to password)).checkedBody()
             assertEquals("/api/v1/auth/login", server.takeRequest().path)
             val diary = service(root, email, token.token, http, bearer = true)
