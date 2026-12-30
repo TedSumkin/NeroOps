@@ -32,14 +32,18 @@ class MedicationReminderTest {
                 Assert.assertFalse(storage.file(id).readText().contains(entry.name))
                 app.store.activate(p.copy(halted = true), diary())
             }
-            compose.waitUntil(20000) { compose.onAllNodesWithText("История").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithText("История").fetchSemanticsNodes().isNotEmpty()
+            }
             val list = compose.onNode(hasScrollToIndexAction())
             fun tap(label: String) {
                 list.performScrollToNode(hasText(label))
                 compose.onNodeWithText(label).performClick()
             }
             tap("Напоминания о лекарствах")
-            compose.waitUntil(20000) { compose.onAllNodesWithText("Записать приём").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithText("Записать приём").fetchSemanticsNodes().isNotEmpty()
+            }
             tap("Записать приём")
             compose.onNodeWithText("Название препарата *").assertTextContains(entry.name)
             runBlocking {

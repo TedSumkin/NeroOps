@@ -58,6 +58,8 @@ class ReminderTest {
         for (bad in listOf("", " ", "a".repeat(201))) {
             assertThrows(IllegalArgumentException::class.java) { first.copy(name = bad) }
         }
-        assertThrows(IllegalArgumentException::class.java) { first.copy(start = "2026-02-30T12:00") }
+        assertThrows(IllegalArgumentException::class.java) {
+            first.copy(start = "2026-02-30T12:00")
+        }
     }
 }

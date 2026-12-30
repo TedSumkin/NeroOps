@@ -36,6 +36,7 @@ fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
     var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var dose by remember { mutableStateOf<Dose?>(null) }
     var editType by rememberSaveable { mutableStateOf<String?>(null) }
     var original by rememberSaveable { mutableStateOf<String?>(null) }
     var petSnapshot by rememberSaveable { mutableStateOf<String?>(null) }
@@ -64,6 +65,7 @@ fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
     }
     fun start(type: String) {
         choosing = false
+        dose = null
         original = null
         correction = null
         editType = type
@@ -128,9 +130,11 @@ fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
                             model,
                             checkNotNull(editType),
                             original?.let { wire.decodeFromString<Entry>(it) },
-                            dismiss = { editType = null },
+                            dose = dose,
+                            dismiss = { editType = null; dose = null },
                             saved = {
                                 editType = null
+                                dose = null
                                 correction = null
                             },
                             correcting = op,
@@ -187,6 +191,10 @@ fun DiaryScreen(p: Profile, state: DiaryState, model: DiaryViewModel) {
                                 { selected = it.id },
                                 sync,
                                 login,
+                                { selectedDose ->
+                                    start("medication")
+                                    dose = selectedDose
+                                },
                             )
                         }
                 }
