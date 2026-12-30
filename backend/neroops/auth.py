@@ -40,6 +40,11 @@ class AccountGuard:
             )
             await response(scope, receive, send)
 
+        async def no_store(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["cache-control"] = "no-store"
+            await send(message)
+
         if path == "/api/v1/health":
             return await self.app(scope, receive, send)
         if accounts is None:
@@ -54,7 +59,7 @@ class AccountGuard:
                 or "account" in request.query_params
             ):
                 return await refuse(401)
-            return await self.app(scope, receive, send)
+            return await self.app(scope, receive, no_store)
 
         origin = accounts.settings.account_origin
         source = headers.get("origin")
@@ -88,11 +93,6 @@ class AccountGuard:
                     expected = expected or request.query_params.get("account")
                 if expected != who.id or (request.method != "GET" and source != origin):
                     return await refuse(403)
-
-        async def no_store(message):
-            if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)["cache-control"] = "no-store"
-            await send(message)
 
         if path.startswith(AUTH + "/"):
             return await self.app(scope, receive, no_store)
