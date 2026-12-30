@@ -6,6 +6,7 @@ const paths = {
   history: "M7 3v4m10-4v4M3 10h18M6 5h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V8q0-3 3-3ZM7 14h1m3 0h1m3 0h1m-9 3h1m3 0h1",
   reports: "M4 20h16M6 16v-5m6 5V4m6 12V8",
   settings: "M5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2m7 0a1 1 0 1 0 0 2 1 1 0 1 0 0-2m7 0a1 1 0 1 0 0 2 1 1 0 1 0 0-2",
+  bell: "M10 20a2.5 2.5 0 0 0 4 0M12 2v2M5 11a7 7 0 1 1 14 0v2l2 4H3l2-4Z",
   add: "M5 12h14m-7-7v14",
   arrow: "M9 6l6 6-6 6",
   close: "M6 6l12 12M6 18L18 6",
