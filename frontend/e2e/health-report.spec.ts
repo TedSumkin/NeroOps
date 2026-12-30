@@ -10,6 +10,7 @@ test("loads health analytics and keeps basic reports available after a failure o
       from_date: from, to_date: to, total_entries: 3, counts_by_type: { feeding: 3 },
       symptom_counts: {}, average_scores: { energy: 1 }, weight_series: [], daily_counts: [],
     };
+    if (url.pathname.endsWith("/auth/status")) return route.fulfill({ json: { enabled: false } });
     if (url.pathname.endsWith("/bootstrap")) {
       return route.fulfill({ json: {
         pet: { id: "pet", name: "Неро", species: "dog", breed: null, birth_date: null },

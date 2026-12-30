@@ -1,3 +1,5 @@
+import { AccountSettings } from "./Accounts";
+import { protectedUrl } from "./session";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   checkHealth,
@@ -231,11 +233,11 @@ function EntryCard({
           <div className="attachment-strip">
             {entry.attachments.map((attachment) =>
               attachment.mime_type.startsWith("image/") ? (
-                <a href={attachment.url} key={attachment.id} target="_blank" rel="noreferrer">
-                  <img alt={attachment.filename} src={attachment.url} />
+                <a href={protectedUrl(attachment.url)} key={attachment.id} target="_blank" rel="noreferrer">
+                  <img alt={attachment.filename} src={protectedUrl(attachment.url)} />
                 </a>
               ) : (
-                <a className="file-chip" href={attachment.url} key={attachment.id}>
+                <a className="file-chip" href={protectedUrl(attachment.url)} key={attachment.id}>
                   PDF
                 </a>
               ),
@@ -932,10 +934,11 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
           {status && <p className="subtle-status">{status}</p>}
         </form>
       </section>
+      <AccountSettings />
       <section className="settings-card">
         <h3>Данные</h3>
         <p>Полный архив содержит JSON, CSV и все прикреплённые файлы.</p>
-        <a className="secondary-button download-link" href="/api/v1/export">
+        <a className="secondary-button download-link" href={protectedUrl("/api/v1/export")}>
           Скачать экспорт
         </a>
       </section>
