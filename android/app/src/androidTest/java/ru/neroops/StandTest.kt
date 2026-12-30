@@ -20,6 +20,12 @@ internal fun standPassword(): String {
 
 @RunWith(AndroidJUnit4::class)
 class StandTest {
+    @Test fun explicitTimeOffsetsFromExportAndPwaRepresentTheSameInstant() {
+        val event = note()
+        assertEquals(event.instant, event.copy(occurred_at = "2026-12-29T21:30:00+00:00").instant)
+        assertEquals(event.instant, event.copy(occurred_at = "2026-12-30T00:30:00+03:00").instant)
+    }
+
     @Test fun realHttpsAuthenticationAndWorkerRecoverAnOrphanedEnqueue() = runBlocking {
         val password = standPassword()
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as NeroApp

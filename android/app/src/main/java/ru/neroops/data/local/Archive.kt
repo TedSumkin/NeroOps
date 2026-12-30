@@ -1,7 +1,7 @@
 package ru.neroops.data.local
 
 import java.io.*
-import java.time.Instant
+import ru.neroops.data.remote.eventInstant
 import java.util.zip.CRC32
 import java.util.zip.CheckedInputStream
 import java.util.zip.ZipFile
@@ -87,7 +87,7 @@ fun verifyExport(file: File, petId: String): Int = ZipFile(file).use { zip ->
             } else {
                 require(row.size == 5)
                 val expected = requireNotNull(byId.remove(row[0]))
-                require(expected.type == row[1] && expected.instant == Instant.parse(row[2]))
+                require(expected.type == row[1] && expected.instant == eventInstant(row[2]))
                 require(expected.note.orEmpty() == row[3] && expected.payload == wire.parseToJsonElement(row[4]))
             }
         }
@@ -139,8 +139,8 @@ suspend fun downloadArchive(folder: File, api: DiaryApi, petId: String): File {
         }
         try {
             verifyExport(temporary, petId)
-        } catch (_: Exception) {
-            throw IllegalArgumentException("Архив повреждён или содержит неполные данные. Повторите экспорт.")
+        } catch (cause: Exception) {
+            throw IllegalArgumentException("Архив повреждён или содержит неполные данные. Повторите экспорт.", cause)
         }
         return temporary
     } catch (e: Exception) {

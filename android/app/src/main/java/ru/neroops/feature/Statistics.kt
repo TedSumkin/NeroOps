@@ -36,7 +36,7 @@ fun localSummary(entries: List<Entry>, from: LocalDate, to: LocalDate, zone: Zon
         points.sum().toBigDecimal().divide(points.size.toBigDecimal(), 2, RoundingMode.HALF_EVEN).toDouble()
     }
     return Summary(from.toString(), to.toString(), counts.values.sum(), counts, symptoms, averages,
-        weights.sortedBy { java.time.Instant.parse(it.occurred_at) },
+        weights.sortedBy { eventInstant(it.occurred_at) },
         daily.map { DailyCount(it.key.toString(), it.value) })
 }
 

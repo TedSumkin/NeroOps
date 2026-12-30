@@ -60,6 +60,7 @@ android {
     sourceSets {
         getByName("test").resources.directories.add("../../tests/fixtures/android")
         getByName("androidTest").assets.directories.add("schemas")
+        getByName("androidTest").assets.directories.add("../../tests/fixtures/android")
         providers.environmentVariable("NEROOPS_STAND_DIR").orNull?.let { stand ->
             getByName("debug").res.directories.add("$stand/res")
             getByName("androidTest").assets.directories.add("$stand/test-assets")

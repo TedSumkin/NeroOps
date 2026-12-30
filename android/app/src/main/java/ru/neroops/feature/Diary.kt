@@ -178,6 +178,7 @@ private enum class Tab(val title: String, val icon: ImageVector) {
             if (state.others > 0) Hint("В других профилях осталось неотправленных событий — ${state.others}")
             OutlinedButton(onClick = login) { Text("Войти или сменить профиль") }
         }
+        ExportCard(p, state.pending, model)
         Hint("NeroOps ${BuildConfig.VERSION_NAME} · ${BuildConfig.VERSION_CODE}")
         Spacer(Modifier.height(14.dp))
     }

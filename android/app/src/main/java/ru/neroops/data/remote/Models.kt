@@ -1,6 +1,7 @@
 package ru.neroops.data.remote
 
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -11,6 +12,10 @@ val wire = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true
 }
+
+// On API 26 Instant.parse accepts "Z" but rejects an equivalent "+00:00".
+// The API, PWA, CSV export and weight series can use either representation.
+fun eventInstant(raw: String): Instant = OffsetDateTime.parse(raw).toInstant()
 
 @Serializable data class Pet(
     val id: String,
@@ -48,7 +53,7 @@ val wire = Json {
     val version: Long = 0,
     val attachments: List<Attachment> = emptyList(),
 ) {
-    val instant: Instant get() = Instant.parse(occurred_at)
+    val instant: Instant get() = eventInstant(occurred_at)
 
     fun creation() = EntryCreate(id, pet_id, type, occurred_at, note, payload)
     fun changes() = EntryChanges(occurred_at, note, payload)

@@ -19,6 +19,17 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
     protected val store = app.store
     protected val dao = store.dao
 
+    suspend fun cachedReport(p: Profile, key: String): CachedReport? = withContext(Dispatchers.IO) {
+        store.current(p)
+        dao.report(p.id, key)
+    }
+
+    suspend fun cacheReport(p: Profile, report: CachedReport) = withContext(Dispatchers.IO) {
+        store.current(p)
+        require(report.profile == p.id)
+        dao.saveReport(report)
+    }
+
     suspend fun session(p: Profile): DiaryApi = withContext(Dispatchers.IO) {
         val current = store.current(p)
         val password = try {

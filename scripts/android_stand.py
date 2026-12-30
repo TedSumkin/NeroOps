@@ -98,7 +98,7 @@ def create_certificates(work: Path) -> None:
         <trust-anchors><certificates src="system" /></trust-anchors>
     </base-config>
     <domain-config cleartextTrafficPermitted="false">
-        <domain>{HOST}</domain>
+        <domain includeSubdomains="false">{HOST}</domain>
         <trust-anchors><certificates src="@raw/stand_ca" /></trust-anchors>
     </domain-config>
 </network-security-config>""")

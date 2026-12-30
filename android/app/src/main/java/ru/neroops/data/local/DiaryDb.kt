@@ -2,6 +2,8 @@ package ru.neroops.data.local
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import ru.neroops.data.remote.*
@@ -87,8 +89,17 @@ data class Operation(
     fun ready(now: Long) = afterId == null && phase in setOf(Phase.SENDING, Phase.PENDING, Phase.RETRY) && retryAt <= now
 }
 
+@Entity(tableName = "reports", primaryKeys = ["profile", "period"])
+data class CachedReport(
+    val profile: String, val period: String, val loadedAt: Long,
+    val summary: String, val analysis: String?,
+)
+
 @Dao
 interface DiaryDao {
+    @Query("SELECT * FROM reports WHERE profile=:p AND period=:period")
+    suspend fun report(p: String, period: String): CachedReport?
+    @Upsert suspend fun saveReport(item: CachedReport)
     @Query("SELECT * FROM profiles WHERE active=1 LIMIT 1")
     fun watchActive(): Flow<Profile?>
     @Query("SELECT * FROM profiles WHERE active=1 LIMIT 1")
@@ -158,13 +169,23 @@ interface DiaryDao {
 }
 
 @Database(
-    entities = [Profile::class, EntryRow::class, Operation::class, PendingFile::class, Staged::class],
-    version = 1, exportSchema = true,
+    entities = [Profile::class, EntryRow::class, Operation::class, PendingFile::class, Staged::class,
+        CachedReport::class],
+    version = 2, exportSchema = true,
 )
 abstract class DiaryDb : RoomDatabase() {
     abstract fun dao(): DiaryDao
     companion object {
+        val REPORT_CACHE = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE reports (
+                    profile TEXT NOT NULL, period TEXT NOT NULL, loadedAt INTEGER NOT NULL,
+                    summary TEXT NOT NULL, analysis TEXT, PRIMARY KEY(profile, period))""")
+            }
+        }
+
         fun open(context: Context): DiaryDb =
-            Room.databaseBuilder(context.applicationContext, DiaryDb::class.java, "neroops.db").build()
+            Room.databaseBuilder(context.applicationContext, DiaryDb::class.java, "neroops.db")
+                .addMigrations(REPORT_CACHE).build()
     }
 }

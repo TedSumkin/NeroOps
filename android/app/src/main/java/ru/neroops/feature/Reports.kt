@@ -19,6 +19,7 @@ import kotlinx.coroutines.*
 import ru.neroops.DiaryState
 import ru.neroops.DiaryViewModel
 import ru.neroops.data.local.Profile
+import ru.neroops.data.local.CachedReport
 import ru.neroops.data.remote.*
 
 private fun number(value: Double): String = String.format(Locale.forLanguageTag("ru"), "%.2f", value)
@@ -100,23 +101,36 @@ private fun delta(value: Delta, multiplier: Double = 1.0) =
     var server by remember(key) { mutableStateOf<Summary?>(null) }
     var health by remember(key) { mutableStateOf<Report?>(null) }
     var loaded by remember(key) { mutableStateOf<Long?>(null) }
+    var cached by remember(key) { mutableStateOf<CachedReport?>(null) }
     var problem by remember(key) { mutableStateOf<String?>(null) }
     var loading by remember(key) { mutableStateOf(false) }
     LaunchedEffect(key, refresh, state.pending, p.revision) {
         val token = requests.start(key)
+        server = null
+        health = null
+        loaded = null
+        problem = null
+        loading = false
         if (days !in 1..3661 || state.pending > 0) return@LaunchedEffect
         loading = true
-        problem = null
         try {
+            cached = model.cachedReport(p, key)
+            if (!requests.accepts(token)) return@LaunchedEffect
             val api = model.session(p)
             val basic = api.summary(start, end).checkedBody()
             require(basic.from_date == start && basic.to_date == end)
             if (!requests.accepts(token)) return@LaunchedEffect
             server = basic
-            loaded = System.currentTimeMillis()
+            val updated = System.currentTimeMillis()
+            loaded = updated
+            val row = CachedReport(p.id, key, updated, wire.encodeToString(basic), null)
+            model.cacheReport(p, row)
             val details = api.report(start, end).checkedBody()
             require(details.comparison.current.from_date == start && details.comparison.current.to_date == end)
-            if (requests.accepts(token)) health = details
+            if (requests.accepts(token)) {
+                health = details
+                model.cacheReport(p, row.copy(analysis = wire.encodeToString(details)))
+            }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (requests.accepts(token)) problem = if (server == null) "Сервер недоступен. Показана сводка на телефоне."
@@ -154,10 +168,17 @@ private fun delta(value: Delta, multiplier: Double = 1.0) =
             else loaded?.let { Hint("С сервера · ${p.local(it).format(DateTimeFormatter.ofPattern("dd.MM HH:mm"))}") }
             SummaryCards(summary, days, report?.comparison?.current?.symptom_free_days?.toLong() ?: free)
             if (report != null) HealthCards(report)
+            if (state.pending == 0 && remote == null && !loading) cached?.let { data ->
+                val label = p.local(data.loadedAt).format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
+                Hint("Последний серверный отчёт · $label")
+                val archived = wire.decodeFromString<Summary>(data.summary)
+                RowValue("Записей на момент загрузки", archived.total_entries.toString())
+                data.analysis?.let { HealthCards(wire.decodeFromString(it)) }
+            }
             if (summary.weight_series.isNotEmpty()) SheetCard {
                 Text("Вес", style = MaterialTheme.typography.titleLarge)
                 for (weight in summary.weight_series.asReversed()) {
-                    val date = Instant.parse(weight.occurred_at).atZone(zone)
+                    val date = eventInstant(weight.occurred_at).atZone(zone)
                     RowValue("${date.format(shortDay)} · ${date.format(clockFormat)}", "${number(weight.weight_kg)} кг")
                 }
             }

@@ -105,7 +105,7 @@ fun uiError(error: Exception): String = when (error) {
     var dateTime by rememberSaveable {
         mutableStateOf((original?.instant ?: Instant.now().truncatedTo(ChronoUnit.MINUTES)).toString())
     }
-    val local = Instant.parse(dateTime).atZone(zone)
+    val local = eventInstant(dateTime).atZone(zone)
     var note by rememberSaveable { mutableStateOf(original?.note.orEmpty()) }
     var values by rememberSaveable {
         mutableStateOf(formValues(type, original?.payload ?: kotlinx.serialization.json.JsonObject(emptyMap())))
