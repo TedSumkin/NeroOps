@@ -55,6 +55,7 @@ class SyncEngine(private val store: Store, private val files: PrivateFiles) {
                     now + requireNotNull(retryDelay(minOf(attempts, 4), issue.retryAfter, now))
                 } else 0L
             current.copy(
+                active = current.active && (issue.code != 401 || current.emailExpiry() == null),
                 secret = if (issue.code == 401) null else current.secret,
                 writable = current.writable && issue.message != UPDATE_REQUIRED,
                 halted = delay == null,

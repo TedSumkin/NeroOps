@@ -46,3 +46,5 @@ android/gradle.properties.local
 android/app/src/debug/res/raw/stand_ca.*
 android/artifacts/
 android/.android/
+*.age
+*.luks

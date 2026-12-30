@@ -1,8 +1,9 @@
+import { diaryDatabase } from "./session";
 import { withDiary, type DiaryStorage } from "./privateStore";
 import type { Entry, QueueItem } from "./types";
 
 function diary<T>(action: (storage: DiaryStorage) => Promise<T>) {
-  return withDiary("neroops", action);
+  return withDiary(diaryDatabase(), action);
 }
 
 type Changes = Parameters<DiaryStorage["write"]>[0];

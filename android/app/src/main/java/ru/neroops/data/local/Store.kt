@@ -15,6 +15,26 @@ class Store(val db: DiaryDb) {
             it.id == profile.id && it.session == profile.session
         } ?: throw StaleSession()
 
+    // The server may reject a request made before a newer login for the same diary.
+    suspend fun rejectEmailSession(profile: Profile) = db.withTransaction {
+        val active = dao.active() ?: return@withTransaction
+        if (
+            active.id != profile.id ||
+                active.session != profile.session ||
+                active.emailExpiry() == null
+        )
+            return@withTransaction
+        dao.saveProfile(
+            active.copy(
+                active = false,
+                halted = true,
+                secret = null,
+                session = freshId(),
+                message = LOGIN_REQUIRED,
+            )
+        )
+    }
+
     private suspend fun writable(id: String): Profile {
         val active = dao.active()?.takeIf { it.id == id } ?: throw StaleSession()
         require(active.writable) { UPDATE_REQUIRED }

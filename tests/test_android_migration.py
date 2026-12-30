@@ -5,7 +5,6 @@ import os
 import sqlite3
 import subprocess
 import sys
-import zipfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -39,15 +38,22 @@ def test_old_backup_can_be_restored_and_migrated(tmp_path):
             " ?, ?, CURRENT_TIMESTAMP)",
             (file_id, entry_id, len(document), hashlib.sha256(document).hexdigest()),
         )
+    cli = [sys.executable, "scripts/backup.py"]
+    env = {**os.environ, "HOME": str(tmp_path)}
+    subprocess.run([*cli, "--init-key"], env=env, check=True, capture_output=True)
     run = subprocess.run(
-        [sys.executable, "scripts/backup.py", "--data-dir", original, "--output-dir", tmp_path],
+        [*cli, "--data-dir", original, "--output-dir", tmp_path],
+        env=env,
         check=True,
         capture_output=True,
         text=True,
     )
-    with zipfile.ZipFile(run.stdout.strip()) as backup:
-        assert backup.testzip() is None
-        backup.extractall(restored)
+    subprocess.run(
+        [*cli, "--restore", run.stdout.strip(), "--data-dir", restored],
+        env=env,
+        check=True,
+        capture_output=True,
+    )
     upgrade(restored, "head")
     upgrade(restored, "head")
     with sqlite3.connect(restored / "neroops.sqlite3") as db:
