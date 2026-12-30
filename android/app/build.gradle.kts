@@ -29,8 +29,8 @@ android {
         applicationId = "ru.neroops"
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 5
-        versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.2"
+        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 6
+        versionName = providers.gradleProperty("releaseName").orNull ?: "1.0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

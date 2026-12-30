@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">NeroOps</string>
-    <color name="icon_pine">#1D352B</color>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#F7F6F0</item>
         <item name="android:windowLightStatusBar">true</item>

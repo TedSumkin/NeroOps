@@ -1,12 +1,12 @@
 # NeroOps для Android
 
-Выпуск 1.0.2 от 30 декабря 2026 года. Идентификатор `ru.neroops`, код
-сборки 5. Минимальная версия Android 8.0 (API 26), целевая — Android 17
+Выпуск 1.0.3 от 30 декабря 2026 года. Идентификатор `ru.neroops`, код
+сборки 6. Минимальная версия Android 8.0 (API 26), целевая — Android 17
 (API 37). Один APK подходит для arm64-v8a, armeabi-v7a, x86 и x86_64.
 
 ## Установка на телефон
 
-1. Возьмите `android/artifacts/NeroOps-1.0.2.apk` с машины сборки.
+1. Возьмите `android/artifacts/NeroOps-1.0.3.apk` с машины сборки.
    Сверьте контрольную сумму и сертификат командами
    ниже. Для `apksigner` нужны JDK и Android Build Tools.
 2. Скопируйте APK на OnePlus через USB или другой доверенный канал. В
@@ -38,14 +38,14 @@ export PATH="$JAVA_HOME/bin:$HOME/.local/share/neroops-android/sdk/build-tools/3
 
 ~~~sh
 cd android/artifacts
-shasum -a 256 -c NeroOps-1.0.2.apk.sha256
-apksigner verify --verbose --print-certs NeroOps-1.0.2.apk
+shasum -a 256 -c NeroOps-1.0.3.apk.sha256
+apksigner verify --verbose --print-certs NeroOps-1.0.3.apk
 cd ../..
 ~~~
 
 | Что сверить | SHA-256 выпущенного экземпляра |
 | --- | --- |
-| Файл APK | `ee7ecbaab63980c65a672646cb46e9db49c6bb1fce13a5adaaa6719691eb818a` |
+| Файл APK | `57d4624cecc343de507a75088cb26bcb013ea6b3e5658a04f24c77b61dfa50ff` |
 | Сертификат подписи APK | `a7d1823103f1b8317db40eac81449b976d3b8492a2974bae77e639ea79ad25e0` |
 
 Проверьте отпечаток по доверенной копии этой инструкции. Сертификат
@@ -185,12 +185,13 @@ make apk
 Коды 1 и 2 выделены для испытания миграций, код 3 — для версии 1.0.0.
 Код 4 занят аварийной сборкой `1.0.1-recovery` из `6068828` с совместимой
 схемой Room 3. Она предназначена только для восстановления. Код 5 используется
-для версии 1.0.2. Перед следующим выпуском выберите свободный код
-**не ниже 6** и новое имя версии. Пример
+для версии 1.0.2, код 6 — для версии 1.0.3 с иконкой из `neroops.png`.
+Перед следующим выпуском выберите свободный код **не ниже 7** и новое имя
+версии. Пример
 вызова для такого выпуска выглядит так.
 
 ~~~sh
-scripts/android.sh release -PreleaseCode=6 -PreleaseName=1.0.3
+scripts/android.sh release -PreleaseCode=7 -PreleaseName=1.0.4
 ~~~
 
 ### Проверка обновления
@@ -198,11 +199,11 @@ scripts/android.sh release -PreleaseCode=6 -PreleaseName=1.0.3
 Для проверки двух подписанных версий укажите сначала предыдущий APK,
 потом новый. Используйте пустой тестовый эмулятор и тот же комплект
 инструментов, что для интеграционных проверок. Пример для сохранённых
-на Mac версий 1.0.0 и 1.0.2 выполняется из корня проекта.
+на Mac версий 1.0.2 и 1.0.3 выполняется из корня проекта.
 
 ~~~sh
 ANDROID_SERIAL=emulator-5580 scripts/android.sh upgrade \
-  android/artifacts/NeroOps-1.0.0.apk android/artifacts/NeroOps-1.0.2.apk
+  android/artifacts/NeroOps-1.0.2.apk android/artifacts/NeroOps-1.0.3.apk
 ~~~
 
 Скрипт отказывается работать на физическом телефоне и при наличии
