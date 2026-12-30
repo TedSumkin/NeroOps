@@ -127,3 +127,62 @@ test("refuses a blocked upgrade and retries after the v1 tab closes", async ({ p
   });
   expect(result).toEqual([true,true,"ready","VersionError"]);
 });
+
+test("leaves the complete legacy snapshot for retry when the migration hits quota", async ({ page }) => {
+  await storagePage(page);
+  const result = await page.evaluate(async () => {
+    const api = await import(location.origin + "/src/db.ts");
+    const read = <T>(op: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+      op.onsuccess = () => resolve(op.result);
+      op.onerror = () => reject(op.error);
+    });
+    const legacy = indexedDB.open("neroops", 1);
+    legacy.onupgradeneeded = () => {
+      legacy.result.createObjectStore("meta").put("original profile", "pet");
+      legacy.result.createObjectStore("queue", {keyPath:"id"}).add({
+        id:"a", entry:{id:"a"}, files:[{id:"b", blob:new Blob(["old file"])}],
+      });
+    };
+    (await read(legacy)).close();
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function(value: any, key?: IDBValidKey) {
+      if (this.name === "meta") throw new DOMException("test", "QuotaExceededError");
+      return original.call(this, value, key);
+    };
+    const failed = await api.getQueue().then(() => false, () => true);
+    IDBObjectStore.prototype.put = original;
+    const db = await read(indexedDB.open("neroops"));
+    const previous = await read(db.transaction("queue").objectStore("queue").get("a"));
+    const marker = await read(db.transaction("security").objectStore("security").get("format"));
+    db.close();
+    const [item] = await api.getQueue();
+    return [failed, marker, await previous.files[0].blob.text(), await api.getMeta("pet"),
+      await item.files[0].blob.text()];
+  });
+  expect(result).toEqual([true, "legacy", "old file", "original profile", "old file"]);
+});
+
+test("cannot remove a damaged file while its upload acknowledgement is in flight", async ({ page }) => {
+  await storagePage(page);
+  const result = await page.evaluate(async () => {
+    const api = await import(location.origin + "/src/db.ts");
+    const read = <T>(op: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+      op.onsuccess = () => resolve(op.result);
+      op.onerror = () => reject(op.error);
+    });
+    const entry = {id:"a", pet_id:"dog"};
+    await api.enqueue({id:"a", entry, status:"syncing", files:[
+      {id:"photo", blob:new Blob(["file bytes"])},
+    ]});
+    const db = await read(indexedDB.open("neroops"));
+    const queue = () => db.transaction("queue","readwrite").objectStore("queue");
+    const item = await read(queue().get("a"));
+    item.parts[0] = new Blob(["truncated"]);
+    await read(queue().put(item));
+    const rejected = await api.completeQueueItem("a", entry).then(() => false, () => true);
+    const count = await read(queue().count());
+    db.close();
+    return [rejected, count];
+  });
+  expect(result).toEqual([true, 1]);
+});
