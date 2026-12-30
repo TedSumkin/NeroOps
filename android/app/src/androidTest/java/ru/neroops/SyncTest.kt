@@ -123,6 +123,23 @@ class SyncTest {
     }
 
     @Test
+    fun rejectedSessionKeepsQueuedWorkAndCannotInvalidateTheNextLogin() = scenario { store, _, _ ->
+        val one = profile.copy(secret = "mail:2147483647:sealed")
+        store.activate(one, diary())
+        val local = note()
+        store.create(p, local)
+        val next = one.copy(session = freshId())
+        store.activate(next, diary())
+        store.rejectEmailSession(one)
+        assertEquals(next.session, store.dao.active()?.session)
+        store.rejectEmailSession(next)
+        assertNull(store.dao.active())
+        assertNull(store.dao.profile(p)?.secret)
+        assertEquals(local, store.dao.entries(p).single().entry())
+        assertEquals(1, store.dao.pendingCount(p))
+    }
+
+    @Test
     fun paginationRestartsOnceAndKeepsFullSnapshotAndLocalChangesOnFailure() =
         scenario { store, _, engine ->
             var firstPage = 0

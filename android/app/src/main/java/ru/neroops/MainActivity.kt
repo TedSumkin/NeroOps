@@ -59,6 +59,12 @@ class MainActivity : ComponentActivity() {
                     val screen by model.state.collectAsStateWithLifecycle()
                     val auth by model.login.collectAsStateWithLifecycle()
                     val profile = screen.profile
+                    LaunchedEffect(profile?.session) {
+                        profile?.emailExpiry()?.let { deadline ->
+                            delay((deadline * 1000 - System.currentTimeMillis()).coerceAtLeast(0))
+                            model.signOut(profile, revoked = true)
+                        }
+                    }
                     when {
                         screen.loading ->
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -73,6 +79,7 @@ class MainActivity : ComponentActivity() {
                                 model.serverConfigured,
                                 if (profile == null) null else model::stay,
                                 model::connect,
+                                model::emailStep,
                             )
                         else -> key(profile.session) { DiaryScreen(profile, screen, model) }
                     }
@@ -110,7 +117,7 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
     val state =
         dao.watchActive()
             .flatMapLatest { active ->
-                val p = active?.takeIf(app::serves)
+                val p = active?.takeIf { app.serves(it) && !it.expired() }
                 if (p == null) dao.watchOtherPending("").map { count -> DiaryState(others = count) }
                 else
                     combine(
@@ -130,9 +137,25 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
         login.value = LoginState()
     }
 
-    fun signOut(p: Profile) =
+    suspend fun emailStep(action: String, fields: Map<String, String>) {
+        val server = app.serverOrigin ?: throw ApiProblem(Action.HALT, BAD_DATA)
+        accountService(server).email(action, fields).checkStatus()
+    }
+
+    suspend fun manage(p: Profile, action: String, fields: Map<String, String>) {
+        store.current(p)
+        require(app.serves(p) && p.emailExpiry() != null)
+        interactiveService(p).account(action, fields).checkStatus()
+        signOut(p, revoked = true)
+    }
+
+    fun signOut(p: Profile, revoked: Boolean = false) =
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val api =
+                    if (!revoked && p.emailExpiry() != null && app.serves(p))
+                        runCatching { p.openService() }.getOrNull()
+                    else null
                 // Invalidate the session first so a delayed response cannot
                 // resurrect credentials or mark the next session's work as sent.
                 store.update(p) {
@@ -140,6 +163,17 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
                 }
                 SyncWork.pause(app, p.id)
                 Vault.forget(p.id)
+                if (
+                    api != null &&
+                        runCatching { api.account("logout", emptyMap()).checkStatus() }.isFailure
+                ) {
+                    login.value =
+                        LoginState(
+                            show = true,
+                            error =
+                                "Вы вышли на телефоне. Для отзыва всех сессий войдите при наличии сети.",
+                        )
+                }
             } catch (_: StaleSession) {
                 return@launch
             } catch (_: Exception) {
@@ -159,7 +193,7 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
                 ?.let { SyncWork.enqueue(app, it.id) }
         }
 
-    fun connect(username: String, password: String) {
+    fun connect(username: String, password: String, email: Boolean) {
         if (login.value.busy) return
         login.value = LoginState(true, true)
         viewModelScope.launch(Dispatchers.IO) {
@@ -167,9 +201,17 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
                 val address =
                     app.serverOrigin
                         ?: throw ApiProblem(Action.HALT, "В этой сборке не настроено подключение.")
+                val account =
+                    if (email)
+                        accountService(address)
+                            .login(mapOf("email" to username, "password" to password))
+                            .checkedBody()
+                    else null
+                val user = account?.email ?: username
+                val credential = account?.token ?: password
                 val api =
                     try {
-                        service(address, username, password)
+                        service(address, user, credential, bearer = email)
                     } catch (_: IllegalArgumentException) {
                         throw ApiProblem(
                             Action.CORRECT,
@@ -177,22 +219,27 @@ class DiaryViewModel(application: Application) : DiaryActions(application) {
                         )
                     }
                 val diary = api.connect()
-                val id = profileKey(address, username, diary.pet.id)
+                val id = profileKey(address, user, diary.pet.id)
                 val secret =
                     try {
-                        Vault.seal(id, password)
+                        Vault.seal(id, credential)
                     } catch (_: java.security.GeneralSecurityException) {
                         Vault.forget(id)
-                        Vault.seal(id, password)
+                        Vault.seal(id, credential)
                     }
-                val profile = Profile.from(address, username, secret, diary)
+                val sealed = if (account != null) "mail:${account.expires}:$secret" else secret
+                val profile = Profile.from(address, user, sealed, diary)
+                require(!profile.expired())
                 dao.active()?.let { SyncWork.pause(app, it.id) }
                 store.activate(profile, diary)
                 SyncWork.enqueue(app, profile.id)
                 state.first { it.profile?.session == profile.session }
                 stay()
             } catch (error: Exception) {
-                login.value = LoginState(show = true, error = failure(error).message)
+                val issue = failure(error)
+                val message =
+                    if (email && issue.code == 401) "Проверьте почту и пароль." else issue.message
+                login.value = LoginState(show = true, error = message)
             }
         }
     }

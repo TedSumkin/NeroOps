@@ -14,6 +14,7 @@ test("loads health analytics and keeps basic reports available after a failure o
       symptom_counts: {}, average_scores: empty ? {} : { energy: 1 }, weight_series: [],
       daily_counts: empty ? [] : [{ date: from, count: 3 }],
     };
+    if (url.pathname.endsWith("/auth/status")) return route.fulfill({ json: { enabled: false } });
     if (url.pathname.endsWith("/bootstrap")) {
       return route.fulfill({ json: {
         pet: { id: "pet", name: "Неро", species: "dog", breed: null, birth_date: null },
@@ -115,6 +116,7 @@ for (const scenario of ["delayed", "failed", "deleted", "created", "queued"] as 
       const url = new URL(route.request().url());
       const from = url.searchParams.get("from");
       const to = url.searchParams.get("to");
+      if (url.pathname.endsWith("/auth/status")) return route.fulfill({ json: { enabled: false } });
       if (url.pathname.endsWith("/bootstrap")) return route.fulfill({ json: {
         pet: { id: "pet", name: "Неро", species: "dog", breed: null, birth_date: null },
         entry_types: [], recent_entries: [], server_time: new Date().toISOString(),

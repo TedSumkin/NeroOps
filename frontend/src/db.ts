@@ -1,6 +1,7 @@
+import { diaryDatabase } from "./session";
 import type { Entry, QueueItem } from "./types";
 
-const DB_NAME = "neroops";
+
 const DB_VERSION = 1;
 const ENTRY_STORE = "entries";
 const QUEUE_STORE = "queue";
@@ -8,7 +9,7 @@ const META_STORE = "meta";
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    const request = indexedDB.open(diaryDatabase(), DB_VERSION);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve(request.result);
     request.onupgradeneeded = () => {

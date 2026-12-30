@@ -79,20 +79,23 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val profile =
                 store.dao.active()?.takeIf { it.id == p && !it.halted }
                     ?: return@withContext Result.success()
-            val address =
-                app.serverOrigin?.takeIf { it == profile.address }
-                    ?: return@withContext Result.success()
+            if (!app.serves(profile)) return@withContext Result.success()
             try {
-                val password =
+                val api =
                     try {
-                        Vault.open(p, requireNotNull(profile.secret))
+                        profile.openService()
                     } catch (_: Exception) {
                         store.update(profile) {
-                            it.copy(secret = null, halted = true, message = LOGIN_REQUIRED)
+                            it.copy(
+                                active = profile.emailExpiry() == null,
+                                secret = null,
+                                halted = true,
+                                message = LOGIN_REQUIRED,
+                            )
                         }
                         return@withContext Result.success()
                     }
-                SyncEngine(store, app.files).run(profile, service(address, profile.login, password))
+                SyncEngine(store, app.files).run(profile, api)
                 SyncWork.scheduleNext(app, p)
             } catch (_: StaleSession) {
                 // Switching profile keeps the old queue, even if the server already replied.

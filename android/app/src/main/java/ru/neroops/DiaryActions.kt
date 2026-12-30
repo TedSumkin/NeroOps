@@ -32,24 +32,33 @@ abstract class DiaryActions(application: Application) : AndroidViewModel(applica
             dao.saveReport(report)
         }
 
+    // The callback belongs to this exact authenticated client, including requests
+    // made after bootstrap (reports, files, account management, etc.).
+    protected fun interactiveService(p: Profile): DiaryApi = p.openService {
+        viewModelScope.launch(Dispatchers.IO) { store.rejectEmailSession(p) }
+    }
+
     suspend fun session(p: Profile): DiaryApi =
         withContext(Dispatchers.IO) {
             val current = store.current(p)
-            val address =
-                app.serverOrigin?.takeIf { it == current.address }
-                    ?: throw ApiProblem(Action.HALT, "Профиль относится к другому дневнику.")
+            if (app.serverOrigin != current.address)
+                throw ApiProblem(Action.HALT, "Профиль относится к другому дневнику.")
             if (current.blockedUntil > System.currentTimeMillis())
                 throw ApiProblem(Action.RETRY, RATE_LIMITED, 429)
-            val password =
+            val api =
                 try {
-                    Vault.open(p.id, requireNotNull(current.secret))
+                    interactiveService(current)
                 } catch (_: Exception) {
                     store.update(p) {
-                        it.copy(halted = true, secret = null, message = LOGIN_REQUIRED)
+                        it.copy(
+                            active = current.emailExpiry() == null,
+                            halted = true,
+                            secret = null,
+                            message = LOGIN_REQUIRED,
+                        )
                     }
                     throw ApiProblem(Action.HALT, LOGIN_REQUIRED)
                 }
-            val api = service(address, p.login, password)
             val remote = api.bootstrap().checkedBody().checked()
             if (remote.pet.id != p.petId) throw ApiProblem(Action.HALT, LOGIN_REQUIRED)
             store.current(p)
