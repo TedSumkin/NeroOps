@@ -1,0 +1,190 @@
+#!/usr/bin/python3 -I
+"""Two-connection SSH key cutover for a stock Ubuntu ssh.service."""
+
+import fcntl
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+CONFIG = Path("/etc/ssh/sshd_config")
+STATE = Path("/run/neroops-ssh")
+KEYS = Path("/root/.ssh/authorized_keys")
+SCRIPT = "/usr/local/sbin/neroops-ssh"
+POLICY = """\
+AuthenticationMethods publickey
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin prohibit-password
+"""
+
+
+def run(*args):
+    return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, timeout=20).stdout
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def check_config(dropin):
+    # A single sshd -T -C cannot prove the policy for all possible Match conditions.
+    included = False
+    for path in [CONFIG, *dropin.parent.glob("*.conf")]:
+        if path == dropin:
+            continue
+        for line in path.read_text().splitlines():
+            line = line.partition("#")[0].strip()
+            if not line:
+                continue
+            keyword, *args = re.split(r"[\s=]+", line)
+            keyword = keyword.lower()
+            require(keyword.isalnum() and keyword != "match", f"Review SSH rules in {path}")
+            if keyword == "include":
+                require(
+                    path == CONFIG and args == ["/etc/ssh/sshd_config.d/*.conf"],
+                    f"Review nonstandard Include in {path}",
+                )
+                included = True
+    require(included, "Missing Ubuntu sshd_config.d Include")
+
+
+def check_effective(connection, staging):
+    client, _, local, port = connection.split()
+    context = f"user=root,addr={client},host={client},laddr={local},lport={port}"
+    run("sshd", "-t")
+    for args in ((), ("-C", context)):
+        lines = set(run("sshd", "-T", *args).splitlines())
+        for line in POLICY.lower().splitlines():
+            if (
+                line == "permitrootlogin prohibit-password"
+                and "permitrootlogin without-password" in lines
+            ):
+                continue
+            require(line in lines, f"Ineffective SSH setting: {line}")
+        if staging:
+            require("exposeauthinfo yes" in lines, "Cannot verify next SSH login")
+
+
+def write_file(path, text):
+    temp = path.with_suffix(".tmp-neroops")
+    with temp.open("x") as stream:
+        stream.write(text)
+    temp.replace(path)
+
+
+def execute(action, key, transaction=None):
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    with (STATE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        change_policy(action, key, transaction)
+
+
+def change_policy(action, key, transaction):
+    dropin = CONFIG.parent / "sshd_config.d/00-neroops.conf"
+    # /run is volatile. If rebooted before confirmation the Include matches nothing.
+    temporary = f"Include {STATE}/*.conf\n"
+    pending = STATE / "pending"
+    policy = STATE / "policy.conf"
+    state = json.loads(pending.read_text()) if pending.exists() else None
+
+    def restore():
+        if dropin.exists():
+            require(dropin.read_text() in (temporary, POLICY), "SSH file changed externally")
+            dropin.unlink()
+        run("sshd", "-t")
+        run("systemctl", "reload", "ssh.service")
+        pending.unlink()
+        policy.unlink(missing_ok=True)
+
+    if action == "rollback":
+        if state and transaction in (None, state["id"]):
+            restore()
+            print("Restored previous SSH policy")
+        return
+
+    connection = os.environ.get("SSH_CONNECTION", "")
+    require(len(connection.split()) == 4, "Run via SSH from the Mac")
+    require(
+        key.split() in [line.split()[:2] for line in KEYS.read_text().splitlines()],
+        "A dedicated admin key must already be authorized",
+    )
+    check_config(dropin)
+    run("systemctl", "is-active", "--quiet", "ssh.service")
+    if action == "apply":
+        require(not state, "Another SSH transition is pending")
+        require(not dropin.is_symlink() and not dropin.exists(), f"Inspect existing {dropin}")
+        run("sshd", "-t")
+        tx = secrets.token_hex(12)
+        timer = f"neroops-ssh-rollback-{tx}"
+        run(
+            "systemd-run",
+            f"--unit={timer}",
+            "--on-active=5min",
+            "--timer-property=AccuracySec=1s",
+            SCRIPT,
+            "rollback",
+            tx,
+        )
+        run("systemctl", "is-active", "--quiet", timer + ".timer")
+        write_file(pending, json.dumps({"id": tx, "key": key, "connection": connection}))
+        try:
+            write_file(policy, POLICY + "ExposeAuthInfo yes\n")
+            write_file(dropin, temporary)
+            check_effective(connection, staging=True)
+            run("systemctl", "reload", "ssh.service")
+        except Exception:
+            restore()
+            raise
+        print("Temporary SSH policy active. Confirm in a new connection within 5 minutes.")
+        return
+
+    require(state and state["connection"] != connection, "A new SSH connection is required")
+    auth = os.environ.get("SSH_USER_AUTH")
+    require(
+        auth and key == state["key"] and Path(auth).read_text().strip() == "publickey " + key,
+        "Cannot confirm login with the specified admin key",
+    )
+    require(dropin.read_text() == temporary, "Temporary policy changed")
+    check_effective(connection, staging=True)
+    if action == "confirm":
+        timer = f"neroops-ssh-rollback-{state['id']}.timer"
+        run("systemctl", "is-active", "--quiet", timer)
+        try:
+            write_file(dropin, POLICY)
+            check_effective(connection, staging=False)
+            run("systemctl", "reload", "ssh.service")
+        except Exception:
+            restore()
+            raise
+        pending.unlink()  # A timer already waiting on the lock will now do nothing.
+        policy.unlink()
+        run("systemctl", "stop", timer)
+        print("Permanent key-only SSH policy active")
+
+
+def main():
+    os.umask(0o077)
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    require(os.geteuid() == 0 and Path(__file__).resolve() == Path(SCRIPT), f"Install as {SCRIPT}")
+    args = sys.argv[1:]
+    if args and args[0] == "rollback" and len(args) <= 2:
+        execute("rollback", "", *args[1:])
+        return
+    require(args in (["apply"], ["confirm"]), f"Usage: {SCRIPT} apply|confirm|rollback")
+    fields = sys.stdin.read().split()
+    require(len(fields) >= 2 and fields[0] == "ssh-ed25519", "Provide an Ed25519 public key")
+    execute(args[0], " ".join(fields[:2]))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc))

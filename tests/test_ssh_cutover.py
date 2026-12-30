@@ -1,8 +1,10 @@
 """Exercise the VPS cutover locally. Never invoke the host sshd, systemd or SSH client."""
 
 import os
-import runpy
+import shutil
 import subprocess
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 import pytest
@@ -35,13 +37,20 @@ class Sandbox:
         self.state = root / "run"
         self.auth = root / "auth"
         self.auth.write_text(f"publickey {PUBLIC}\n")
+        self.keys = root / "authorized_keys"
+        self.keys.write_text(
+            f'restrict,command="/sbin/neroops-control" ssh-ed25519 OLD\n{PUBLIC}\n'
+        )
         self.commands = []
         self.policy = POLICY
         self.broken = ""
-        self.script = runpy.run_path(str(ROOT / "deploy/neroops-ssh"))
-        self.script["execute"].__globals__.update(
-            CONFIG=self.config, STATE=self.state, run=self.run
-        )
+        loader = SourceFileLoader("cutover", str(ROOT / "deploy/neroops-ssh"))
+        self.script = module_from_spec(spec_from_loader("cutover", loader))
+        loader.exec_module(self.script)
+        self.script.CONFIG = self.config
+        self.script.STATE = self.state
+        self.script.KEYS = self.keys
+        self.script.run = self.run
 
     def run(self, *args):
         command = " ".join(args)
@@ -56,7 +65,7 @@ class Sandbox:
         return ""
 
     def execute(self, action):
-        self.script["execute"](action, PUBLIC)
+        self.script.execute(action, PUBLIC)
 
 
 @pytest.fixture
@@ -226,3 +235,82 @@ def test_client_uses_new_connections_and_a_single_pinned_key(tmp_path, action):
         f"/usr/local/sbin/neroops-ssh {action}",
         f"{PUBLIC} test",
     ]
+
+
+@pytest.mark.parametrize("keys", ["", f'restrict,command="status" {PUBLIC}\n'])
+def test_requires_distinct_unrestricted_admin_key(vps, keys):
+    vps.keys.write_text(keys)
+    with pytest.raises(RuntimeError):
+        vps.execute("apply")
+    assert not vps.active.exists()
+    assert vps.keys.read_text() == keys
+
+
+def test_stale_timer_cannot_roll_back_another_attempt(vps):
+    vps.execute("apply")
+    timer = next(command for command in vps.commands if command.startswith("systemd-run "))
+    vps.execute("rollback")
+    vps.execute("apply")
+    vps.script.execute("rollback", "", timer.split()[-1])
+    assert vps.active.exists()
+    assert vps.keys.read_text().startswith("restrict,command=")
+
+
+def test_missing_main_include(vps):
+    vps.config.write_text("# Include /etc/ssh/sshd_config.d/*.conf\n")
+    with pytest.raises(RuntimeError):
+        vps.execute("apply")
+    assert not vps.active.exists()
+    assert not any(cmd.startswith("systemd-run") for cmd in vps.commands)
+
+
+def test_stock_ubuntu_config_with_x11_and_cloud_init(vps):
+    vps.config.write_text(vps.config.read_text() + "X11Forwarding yes\n")
+    vps.execute("apply")
+    assert vps.active.exists()
+
+
+def test_recheck_global_policy_on_confirmation(vps, monkeypatch):
+    vps.execute("apply")
+    new_login(vps, monkeypatch)
+    vps.cloud.write_text("Match User guest\nPasswordAuthentication yes\n")
+    with pytest.raises(RuntimeError):
+        vps.execute("confirm")
+    assert "Include " in vps.active.read_text()
+    assert not any(cmd.startswith("systemctl stop ") for cmd in vps.commands)
+
+
+@pytest.mark.skipif(not (shutil.which("sshd") and shutil.which("ssh-keygen")), reason="No sshd")
+def test_openssh_parses_temporary_policy_and_boot_fallback(vps, tmp_path):
+    """Use a throwaway host key and -T only. Never listen on a socket."""
+    host = tmp_path / "test-host"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", host], check=True)
+    vps.execute("apply")
+    test_config = tmp_path / "test_config"
+    test_config.write_text(
+        f'HostKey "{host}"\nInclude "{vps.parts}/*.conf"\n'
+        "PermitRootLogin yes\nKbdInteractiveAuthentication no\n"
+    )
+
+    def effective():
+        return subprocess.run(
+            [shutil.which("sshd"), "-f", test_config, "-T"],
+            text=True,
+            capture_output=True,
+            check=True,
+        ).stdout.splitlines()
+
+    try:
+        try:
+            before = effective()
+        except subprocess.CalledProcessError as exc:
+            if "Missing privilege separation directory" in exc.stderr:
+                pytest.skip(exc.stderr)
+            raise
+        assert "authenticationmethods publickey" in before
+        assert "passwordauthentication no" in before
+        assert "exposeauthinfo yes" in before
+        vps.state.rename(tmp_path / "previous-boot")
+        assert "passwordauthentication yes" in effective()
+    finally:
+        host.unlink()
