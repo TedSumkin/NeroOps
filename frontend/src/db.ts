@@ -74,11 +74,15 @@ export async function getCachedEntries(): Promise<Entry[]> {
   );
 }
 
-export async function enqueue(item: QueueItem): Promise<void> {
-  const db = await openDatabase();
-  const transaction = db.transaction([QUEUE_STORE, ENTRY_STORE], "readwrite");
-  transaction.objectStore(QUEUE_STORE).put(item);
-  transaction.objectStore(ENTRY_STORE).put({ ...item.entry, sync_status: item.status });
+function committed(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+export function enqueue(item: QueueItem): Promise<void> {
+  return updateQueue(item);
 }
 
 export async function getQueue(): Promise<QueueItem[]> {
@@ -90,7 +94,8 @@ export async function updateQueue(item: QueueItem): Promise<void> {
   const db = await openDatabase();
   const transaction = db.transaction([QUEUE_STORE, ENTRY_STORE], "readwrite");
   transaction.objectStore(QUEUE_STORE).put(item);
-  transaction.objectStore(ENTRY_STORE).put({ ...item.entry, sync_status: item.status });
+  transaction.objectStore(ENTRY_STORE).put({ ...item.entry, sync_status: item.status, sync_error: item.error });
+  return committed(transaction);
 }
 
 export async function completeQueueItem(id: string, serverEntry: Entry): Promise<void> {
@@ -98,6 +103,7 @@ export async function completeQueueItem(id: string, serverEntry: Entry): Promise
   const transaction = db.transaction([QUEUE_STORE, ENTRY_STORE], "readwrite");
   transaction.objectStore(QUEUE_STORE).delete(id);
   transaction.objectStore(ENTRY_STORE).put({ ...serverEntry, sync_status: "synced" });
+  return committed(transaction);
 }
 
 export async function discardQueueItem(id: string): Promise<void> {
@@ -105,6 +111,7 @@ export async function discardQueueItem(id: string): Promise<void> {
   const transaction = db.transaction([QUEUE_STORE, ENTRY_STORE], "readwrite");
   transaction.objectStore(QUEUE_STORE).delete(id);
   transaction.objectStore(ENTRY_STORE).delete(id);
+  return committed(transaction);
 }
 
 export async function setMeta<T>(key: string, value: T): Promise<void> {

@@ -121,6 +121,7 @@ class PetRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    version: int
     name: str
     species: str
     breed: str | None
@@ -191,6 +192,7 @@ class EntryRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    version: int
     pet_id: str
     type: EntryType
     occurred_at: datetime
@@ -202,6 +204,7 @@ class EntryRead(BaseModel):
 
 
 class EntryPage(BaseModel):
+    revision: int
     items: list[EntryRead]
     total: int
     limit: int
@@ -213,7 +216,15 @@ class CatalogItem(BaseModel):
     label: str
 
 
+class SyncCapabilities(BaseModel):
+    safe_retries: bool
+    require_if_match: bool
+
+
 class BootstrapResponse(BaseModel):
+    timezone: str
+    revision: int
+    capabilities: SyncCapabilities
     pet: PetRead
     entry_types: list[CatalogItem]
     recent_entries: list[EntryRead]

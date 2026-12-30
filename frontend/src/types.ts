@@ -13,6 +13,7 @@ export type SyncStatus = "pending" | "syncing" | "synced" | "failed";
 
 export interface Pet {
   id: string;
+  version?: number;
   name: string;
   species: string;
   breed: string | null;
@@ -31,6 +32,7 @@ export interface Attachment {
 
 export interface Entry {
   id: string;
+  version?: number;
   pet_id: string;
   type: EntryType;
   occurred_at: string;
@@ -40,6 +42,7 @@ export interface Entry {
   updated_at?: string;
   attachments: Attachment[];
   sync_status?: SyncStatus;
+  sync_error?: string;
 }
 
 export interface QueuedFile {
@@ -58,6 +61,9 @@ export interface QueueItem {
 }
 
 export interface Bootstrap {
+  timezone?: string;
+  revision?: number;
+  capabilities?: { safe_retries: boolean; require_if_match: boolean };
   pet: Pet;
   entry_types: Array<{ value: EntryType; label: string }>;
   recent_entries: Entry[];

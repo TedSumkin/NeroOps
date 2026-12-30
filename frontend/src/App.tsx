@@ -17,6 +17,7 @@ import {
   getCachedEntries,
   getMeta,
   removeCachedEntry,
+  setMeta,
 } from "./db";
 import { entryDefinitions, entryOrder, type EntryField } from "./entryConfig";
 import type { Entry, EntryType, HealthReport, Pet, QueuedFile, Summary, SyncStatus } from "./types";
@@ -241,6 +242,7 @@ function EntryCard({
         <div className="entry-footer">
           <span className={`sync-label ${entry.sync_status ?? "synced"}`}>
             {statusText(entry.sync_status)}
+            {entry.sync_error && <span role="alert"> · {entry.sync_error}</span>}
           </span>
           {(onEdit || onDelete) && (
             <span className="entry-actions">
@@ -379,7 +381,7 @@ function EntryForm({
           occurred_at: new Date(occurredAt).toISOString(),
           note: note || null,
           payload,
-        });
+        }, editing.version);
         await cacheEntry({ ...updated, sync_status: "synced" });
       } else {
         const entry: Entry = {
@@ -865,11 +867,13 @@ function SettingsView({ pet, onPetUpdated }: { pet: Pet; onPetUpdated: (pet: Pet
         species: form.species,
         breed: form.breed,
         birth_date: form.birth_date,
-      });
+      }, form.version);
+      await setMeta("pet", updated);
+      setForm(updated);
       onPetUpdated(updated);
       setStatus("Сохранено");
-    } catch {
-      setStatus("Нужна связь с сервером");
+    } catch (reason) {
+      setStatus(reason instanceof Error ? reason.message : "Нужна связь с сервером");
     }
   };
   return (
@@ -1052,7 +1056,13 @@ export default function App() {
         window.alert("Для удаления сохранённой записи нужна связь с сервером.");
         return;
       }
-      await deleteServerEntry(entry.id);
+      try {
+        await deleteServerEntry(entry.id, entry.version);
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : "Не удалось удалить запись");
+        await synchronize();
+        return;
+      }
       await removeCachedEntry(entry.id);
     }
     await loadLocal();
