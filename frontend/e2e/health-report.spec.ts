@@ -2,13 +2,17 @@ import { expect, test } from "@playwright/test";
 import type { HealthReport, Summary } from "../src/types";
 
 test("loads health analytics and keeps basic reports available after a failure or offline", async ({ page, context }) => {
+  let recorded: HealthReport["recorded_days"] = { current: 1, previous: 1 };
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
     const from = url.searchParams.get("from") ?? "";
     const to = url.searchParams.get("to") ?? "";
+    const empty = recorded?.current === 0;
     const summary: Summary = {
-      from_date: from, to_date: to, total_entries: 3, counts_by_type: { feeding: 3 },
-      symptom_counts: {}, average_scores: { energy: 1 }, weight_series: [], daily_counts: [],
+      from_date: from, to_date: to, total_entries: empty ? 0 : 3,
+      counts_by_type: empty ? {} : { feeding: 3 },
+      symptom_counts: {}, average_scores: empty ? {} : { energy: 1 }, weight_series: [],
+      daily_counts: empty ? [] : [{ date: from, count: 3 }],
     };
     if (url.pathname.endsWith("/bootstrap")) {
       return route.fulfill({ json: {
@@ -44,7 +48,12 @@ test("loads health analytics and keeps basic reports available after a failure o
           association_rate: 1 / 3, symptom_counts: { reflux: 2 }, median_latency_hours: 2,
         }],
       };
-      return route.fulfill({ json: report });
+      if (empty) {
+        report.comparison.current = { ...report.comparison.previous, from_date: from, to_date: to, average_scores: {} };
+        report.comparison.average_scores = {};
+        report.food_associations = [];
+      }
+      return route.fulfill({ json: { ...report, recorded_days: recorded } });
     }
     return route.fulfill({ json: { status: "ok" } });
   });
@@ -65,6 +74,25 @@ test("loads health analytics and keeps basic reports available after a failure o
   await expect(page.getByText("+1 к прошлому периоду", { exact: true })).toBeVisible();
   await expect(page.getByText("сухой корм", { exact: true })).toBeVisible();
 
+  await expect(page.getByText(/Дней с записями за этот период — 1 из 2/)).toBeVisible();
+  await expect(page.getByText(/По пропускам нельзя судить о самочувствии/)).toBeVisible();
+  recorded = { current: 1, previous: 0 };
+  await page.getByLabel("По", { exact: true }).fill("2026-01-06");
+  await expect(page.getByText(/За прошлый период записей нет/)).toBeVisible();
+  await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
+  await expect(page.getByText("Дни без записанных симптомов")).toBeVisible();
+  recorded = { current: 0, previous: 1 };
+  await page.getByLabel("По", { exact: true }).fill("2026-01-07");
+  await expect(page.getByText(/За выбранный период записей нет/)).toBeVisible();
+  await expect(page.getByText("Дни без записанных симптомов")).toHaveCount(0);
+  await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
+
+  recorded = undefined;
+  await page.getByLabel("По", { exact: true }).fill("2026-01-08");
+  await expect(page.getByText(/нет данных о заполнении прошлого периода/)).toBeVisible();
+  await expect(page.getByText(/к прошлому периоду/)).toHaveCount(0);
+  await expect(page.getByText("Дни без записанных симптомов")).toBeVisible();
+
   await page.route("**/api/v1/reports/health?*", (route) => route.fulfill({ status: 503 }));
   await page.getByLabel("По", { exact: true }).fill("2026-01-05");
   await expect(page.getByText("Не удалось загрузить аналитику здоровья")).toBeVisible();
@@ -76,3 +104,77 @@ test("loads health analytics and keeps basic reports available after a failure o
   await expect(page.getByRole("heading", { name: "Активность" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Симптомы после кормления" })).toHaveCount(0);
 });
+
+for (const scenario of ["delayed", "failed", "deleted", "created", "queued"] as const) {
+  test(`does not mix incompatible health and summary data (${scenario})`, async ({ page }) => {
+    const legacy = scenario === "delayed" || scenario === "failed";
+    const withSummaryEntries = scenario === "deleted";
+    const withHealthEntries = scenario === "created";
+    const { promise: waitForSummary, resolve: release } = Promise.withResolvers<void>();
+    await page.route("**/api/v1/**", async (route) => {
+      const url = new URL(route.request().url());
+      const from = url.searchParams.get("from");
+      const to = url.searchParams.get("to");
+      if (url.pathname.endsWith("/bootstrap")) return route.fulfill({ json: {
+        pet: { id: "pet", name: "Неро", species: "dog", breed: null, birth_date: null },
+        entry_types: [], recent_entries: [], server_time: new Date().toISOString(),
+        capabilities: { safe_retries: true, require_if_match: true },
+      } });
+      if (url.pathname.endsWith("/entries")) {
+        if (route.request().method() === "POST") return route.abort("connectionrefused");
+        return route.fulfill({ json: { items: [], total: 0 } });
+      }
+      if (url.pathname.endsWith("/reports/summary")) {
+        if (scenario === "delayed") await waitForSummary;
+        if (scenario === "failed") return route.fulfill({ status: 503 });
+        return route.fulfill({ json: {
+          from_date: from, to_date: to, total_entries: withSummaryEntries ? 1 : 0,
+          counts_by_type: withSummaryEntries ? { note: 1 } : {}, average_scores: {},
+          symptom_counts: {}, weight_series: [], daily_counts: withSummaryEntries ? [{ date: to, count: 1 }] : [],
+        } });
+      }
+      if (url.pathname.endsWith("/reports/health")) {
+        const period = { from_date: from, to_date: to, period_days: 31, symptom_free_days: 31,
+          symptom_days: 0, symptom_counts: {}, average_scores: {}, total_symptom_episodes: 0,
+          symptom_free_day_share: 1, symptom_episodes_per_7_days: 0 };
+        return route.fulfill({ json: {
+          recorded_days: legacy ? undefined : { current: withHealthEntries ? 1 : 0, previous: 0 },
+          comparison: { current: period, previous: period, average_scores: {},
+            symptom_free_day_share: { absolute: 0 }, symptom_episodes_per_7_days: { absolute: 0 } },
+          food_associations: [],
+        } });
+      }
+      return route.fulfill({ json: { status: "ok" } });
+    });
+
+    await page.goto("/");
+    if (scenario === "queued") {
+      await page.getByRole("button", { name: "Добавить" }).click();
+      await page.getByLabel("Заголовок").fill("Локальная запись");
+      await page.getByLabel("Заметка").fill("Ожидает отправки");
+      await page.getByRole("button", { name: "Записать" }).click();
+      await expect(page.getByText("Не отправлено")).toBeVisible();
+    }
+    const received = scenario === "queued" ? undefined : page.waitForResponse("**/reports/health?*");
+    await page.getByRole("button", { name: "Отчёты" }).click();
+    await received;
+    if (scenario === "delayed") {
+      await expect(page.getByText(/Жду сводку/)).toBeVisible();
+      await expect(page.getByText("Дни без записанных симптомов")).toHaveCount(0);
+      await expect(page.getByText("Симптомы после кормления")).toHaveCount(0);
+      release();
+      await expect(page.getByText(/За выбранный период записей нет/)).toBeVisible();
+    } else if (scenario === "queued") {
+      await expect(page.getByText(/Есть неотправленные записи/)).toBeVisible();
+    } else if (scenario === "failed") {
+      await expect(page.getByText(/Не удалось загрузить сводку/)).toBeVisible();
+    } else {
+      await expect(page.getByText(/Данные изменились/)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Обновить отчёт" })).toBeVisible();
+    }
+    await expect(page.locator(".report-lead strong")).toHaveText(withSummaryEntries || scenario === "queued" ? "1" : "0");
+    if (scenario !== "delayed") await expect(page.getByText(/За выбранный период записей нет/)).toHaveCount(0);
+    await expect(page.getByText("Дни без записанных симптомов")).toHaveCount(0);
+    await expect(page.getByText("Симптомы после кормления")).toHaveCount(0);
+  });
+}

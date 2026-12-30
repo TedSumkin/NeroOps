@@ -284,6 +284,12 @@ class FoodSymptomAssociation(BaseModel):
     median_latency_hours: float | None = Field(default=None, ge=0)
 
 
+class RecordedDays(BaseModel):
+    current: int = Field(ge=0)
+    previous: int = Field(ge=0)
+
+
 class HealthReportResponse(BaseModel):
+    recorded_days: RecordedDays
     comparison: PeriodComparison
     food_associations: list[FoodSymptomAssociation]

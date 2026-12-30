@@ -36,13 +36,36 @@ private fun RowValue(label: String, value: String) {
     }
 }
 
+private val metricLabels =
+    scoreLabels +
+        mapOf(
+            "energy" to "Общая бодрость",
+            "walk_energy" to "Бодрость на прогулке",
+            "walk_quality" to "Качество прогулки",
+        )
+
 @Composable
-private fun SummaryCards(summary: Summary, totalDays: Long, free: Long) {
+private fun SummaryCards(
+    summary: Summary,
+    totalDays: Long,
+    free: Long?,
+    report: Report?,
+    local: Boolean,
+) {
+    val scores = report?.comparison?.current?.average_scores ?: summary.average_scores
+    val mixedEnergy = report == null && !local && "walk" in summary.counts_by_type
     SheetCard {
         Text("За период", style = MaterialTheme.typography.titleLarge)
         RowValue("Всего записей", summary.total_entries.toString())
-        RowValue("Эпизодов симптомов", summary.symptom_counts.values.sum().toString())
-        RowValue("Дней без симптомов", "$free из $totalDays")
+        if (summary.total_entries == 0) {
+            Hint("За выбранный период записей нет. По пропускам нельзя судить о самочувствии.")
+        } else {
+            val recorded = report?.recorded_days?.current ?: summary.daily_counts.size
+            RowValue("Дней с записями", "$recorded из $totalDays")
+            RowValue("Записано эпизодов симптомов", summary.symptom_counts.values.sum().toString())
+            if (free != null) RowValue("Дней без записанных симптомов", "$free из $totalDays")
+            if (recorded < totalDays) Hint("По пропускам нельзя судить о самочувствии.")
+        }
         if (summary.counts_by_type.isNotEmpty()) HorizontalDivider()
         for ((key, count) in summary.counts_by_type) {
             RowValue(kinds[key]?.label ?: key, count.toString())
@@ -57,42 +80,55 @@ private fun SummaryCards(summary: Summary, totalDays: Long, free: Long) {
             Text("Эпизоды по категориям", style = MaterialTheme.typography.titleMedium)
             for ((key, value) in summary.symptom_counts) RowValue(categories[key] ?: key, "$value")
         }
-    if (summary.average_scores.isNotEmpty())
+    if (scores.isNotEmpty())
         SheetCard {
             Text("Средние оценки", style = MaterialTheme.typography.titleMedium)
-            for ((key, value) in summary.average_scores) RowValue(
-                scoreLabels[key] ?: key,
+            for ((key, value) in scores) RowValue(
+                if (key == "energy" && mixedEnergy) "Бодрость с учётом прогулок"
+                else metricLabels[key] ?: key,
                 "${number(value)} из 5",
             )
         }
 }
 
 @Composable
-private fun HealthCards(report: Report) {
+private fun HealthCards(report: Report, summary: Summary) {
     val data = report.comparison
-    SheetCard {
-        Text("Изменения", style = MaterialTheme.typography.titleLarge)
-        val previous = data.previous
-        Hint(
-            "Сравнение с периодом ${LocalDate.parse(previous.from_date).format(shortDay)} – ${LocalDate.parse(previous.to_date).format(shortDay)}"
-        )
-        RowValue(
-            "Дней без симптомов",
-            "${data.current.symptom_free_days} · было ${previous.symptom_free_days}",
-        )
-        RowValue("Доля дней без симптомов", "${delta(data.symptom_free_day_share, 100.0)} п. п.")
-        RowValue(
-            "Эпизодов за неделю",
-            "${number(data.symptom_episodes_per_7_days.current)} (${delta(data.symptom_episodes_per_7_days)})",
-        )
-        for ((key, change) in data.average_scores) {
-            RowValue(scoreLabels[key] ?: key, "${number(change.current)} (${delta(change)})")
+    val recorded = report.recorded_days
+    if (summary.total_entries == 0 || recorded?.current == 0) return
+    if (recorded == null) {
+        Hint("В этом отчёте нет данных о заполнении прошлого периода. Сравнение недоступно.")
+    } else if (!recorded.canCompare) {
+        Hint("За прошлый период записей нет. Сравнение недоступно.")
+    } else
+        SheetCard {
+            Text("Изменения", style = MaterialTheme.typography.titleLarge)
+            val previous = data.previous
+            Hint(
+                "Сравнение с периодом ${LocalDate.parse(previous.from_date).format(shortDay)} – ${LocalDate.parse(previous.to_date).format(shortDay)}"
+            )
+            RowValue("Дней с записями", "${recorded.current} · было ${recorded.previous}")
+            Hint("Расчёт включает все календарные дни. По пропускам нельзя судить о самочувствии.")
+            RowValue(
+                "Дней без записанных симптомов",
+                "${data.current.symptom_free_days} · было ${previous.symptom_free_days}",
+            )
+            RowValue(
+                "Доля дней без записанных симптомов",
+                "${delta(data.symptom_free_day_share, 100.0)} п. п.",
+            )
+            RowValue(
+                "Эпизодов за неделю",
+                "${number(data.symptom_episodes_per_7_days.current)} (${delta(data.symptom_episodes_per_7_days)})",
+            )
+            for ((key, change) in data.average_scores) {
+                RowValue(metricLabels[key] ?: key, "${number(change.current)} (${delta(change)})")
+            }
         }
-    }
     SheetCard {
         Text("Еда и симптомы", style = MaterialTheme.typography.titleMedium)
         if (report.food_associations.isEmpty())
-            Hint("За выбранный период нет совпадений для сравнения.")
+            Hint("Для расчёта нужно хотя бы три кормления одним видом еды за период.")
         for (food in report.food_associations) {
             RowValue(food.food, "${number(100 * food.association_rate)} %")
             Hint(
@@ -162,6 +198,10 @@ fun ReportsScreen(p: Profile, state: DiaryState, today: LocalDate, model: DiaryV
                     details.comparison.current.to_date == end
             )
             if (requests.accepts(token)) {
+                if (!basic.matchesCoverage(details.recorded_days)) {
+                    problem = "Данные изменились. Обновите отчёт для сравнения."
+                    return@LaunchedEffect
+                }
                 health = details
                 model.cacheReport(p, row.copy(analysis = wire.encodeToString(details)))
             }
@@ -230,9 +270,11 @@ fun ReportsScreen(p: Profile, state: DiaryState, today: LocalDate, model: DiaryV
             SummaryCards(
                 summary,
                 days,
-                report?.comparison?.current?.symptom_free_days?.toLong() ?: free,
+                displayFreeDays(summary, free, report, local = remote == null),
+                report,
+                local = remote == null,
             )
-            if (report != null) HealthCards(report)
+            if (report != null) HealthCards(report, summary)
             if (state.pending == 0 && remote == null && !loading)
                 cached?.let { data ->
                     val label =
@@ -241,7 +283,12 @@ fun ReportsScreen(p: Profile, state: DiaryState, today: LocalDate, model: DiaryV
                     Hint("Последний серверный отчёт · $label")
                     val archived = wire.decodeFromString<Summary>(data.summary)
                     RowValue("Записей на момент загрузки", archived.total_entries.toString())
-                    data.analysis?.let { HealthCards(wire.decodeFromString(it)) }
+                    data.analysis?.let {
+                        val saved = wire.decodeFromString<Report>(it)
+                        if (archived.matchesCoverage(saved.recorded_days))
+                            HealthCards(saved, archived)
+                        else Hint("Данные изменились. Обновите отчёт для сравнения.")
+                    }
                 }
             if (summary.weight_series.isNotEmpty())
                 SheetCard {
