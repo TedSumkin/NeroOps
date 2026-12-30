@@ -723,7 +723,15 @@ body:has(dialog[open]) { overflow: hidden; }
   font-size: 1.5rem;
 }
 
+.entry-fields {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+
 .entry-sheet form,
+.entry-fields,
 .dynamic-fields {
   display: grid;
   gap: 14px;

@@ -399,6 +399,7 @@ function EntryForm({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError("");
     try {
@@ -492,6 +493,7 @@ function EntryForm({
               <button
                 className={type === entryType ? "active" : ""}
                 key={entryType}
+                disabled={saving}
                 aria-pressed={type === entryType}
                 onClick={() => changeType(entryType)}
                 type="button"
@@ -502,49 +504,51 @@ function EntryForm({
           </div>
         )}
         <form onSubmit={submit}>
-          <label className="form-field">
-            <span>Когда</span>
-            <input
-              required
-              type="datetime-local"
-              value={occurredAt}
-              onChange={(event) => setOccurredAt(event.target.value)}
-            />
-          </label>
-          {type === "training" && (
-            <Exercises key={pet.id} pet={pet.id} selection={{ names: exercises, select: setExercises }} />
-          )}
-          <div className="dynamic-fields">
-            {definition.fields.map((field) => (
-              <EntryFieldControl
-                field={field}
-                key={field.name}
-                value={values[field.name] ?? (field.name === "count" ? "1" : "")}
-                onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
-              />
-            ))}
-          </div>
-          <label className="form-field">
-            <span>Заметка</span>
-            <textarea
-              placeholder="Что ещё важно запомнить?"
-              rows={3}
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </label>
-          {!editing && (
-            <label className="file-picker">
+          <fieldset className="entry-fields" disabled={saving}>
+            <label className="form-field">
+              <span>Когда</span>
               <input
-                accept="image/*,application/pdf"
-                multiple
-                type="file"
-                onChange={(event) => setFiles(Array.from(event.target.files ?? []).slice(0, 5))}
+                required
+                type="datetime-local"
+                value={occurredAt}
+                onChange={(event) => setOccurredAt(event.target.value)}
               />
-              <span>＋ Фото или PDF</span>
-              <small>{files.length ? `Выбрано: ${files.length}` : "до 5 файлов"}</small>
             </label>
-          )}
+            {type === "training" && (
+              <Exercises key={pet.id} pet={pet.id} selection={{ names: exercises, select: setExercises }} />
+            )}
+            <div className="dynamic-fields">
+              {definition.fields.map((field) => (
+                <EntryFieldControl
+                  field={field}
+                  key={field.name}
+                  value={values[field.name] ?? (field.name === "count" ? "1" : "")}
+                  onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
+                />
+              ))}
+            </div>
+            <label className="form-field">
+              <span>Заметка</span>
+              <textarea
+                placeholder="Что ещё важно запомнить?"
+                rows={3}
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </label>
+            {!editing && (
+              <label className="file-picker">
+                <input
+                  accept="image/*,application/pdf"
+                  multiple
+                  type="file"
+                  onChange={(event) => setFiles(Array.from(event.target.files ?? []).slice(0, 5))}
+                />
+                <span>＋ Фото или PDF</span>
+                <small>{files.length ? `Выбрано: ${files.length}` : "до 5 файлов"}</small>
+              </label>
+            )}
+          </fieldset>
           {error && <p role="alert" className="form-error">{error}</p>}
           <button ref={save} className="primary-button" disabled={saving} type="submit">
             {saving ? "Сохраняю…" : editing ? "Сохранить изменения" : "Записать"}

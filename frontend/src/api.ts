@@ -114,16 +114,34 @@ export function deleteEntry(id: string, version?: number): Promise<void> {
   return request<void>(`/entries/${id}`, { method: "DELETE", headers: conditional(version) });
 }
 
-export function updateEntry(
+export async function updateEntry(
   id: string,
   changes: Pick<Entry, "occurred_at" | "note" | "payload">,
   version?: number,
 ): Promise<Entry> {
-  return request<Entry>(`/entries/${id}`, {
-    method: "PATCH",
-    headers: conditional(version),
-    body: JSON.stringify(changes),
+  // A timeout does not tell us whether the server committed the edit.
+  // Only the winning promise can update local data and dismiss the modal.
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("Нет подтверждения. Сервер мог сохранить изменения. Скопируйте правки и сверьте запись после обновления дневника."));
+      controller.abort();
+    }, 20_000);
   });
+  try {
+    return await Promise.race([
+      request<Entry>(`/entries/${id}`, {
+        method: "PATCH",
+        headers: conditional(version),
+        body: JSON.stringify(changes),
+        signal: controller.signal,
+      }),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function updatePet(pet: Omit<Pet, "id" | "version">, version?: number): Promise<Pet> {
