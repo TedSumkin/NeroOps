@@ -20,6 +20,9 @@ android {
     namespace = "ru.neroops"
     testBuildType = providers.gradleProperty("testedVariant").orElse("debug").get()
     compileSdk = 37
+    // The owner installs the APK directly. Omit the optional Play SDK report
+    // so repeat builds with the same inputs and signer are byte-identical.
+    dependenciesInfo { includeInApk = false }
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
